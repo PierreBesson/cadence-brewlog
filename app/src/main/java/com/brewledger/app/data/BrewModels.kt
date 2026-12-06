@@ -19,6 +19,19 @@ enum class BrewMode(val label: String) {
     }
 }
 
+enum class BrewLocationType(val label: String) {
+    HOME("Home"),
+    COFFEE_SHOP("Coffee Shop"),
+    METICULOUS("Meticulous");
+
+    companion object {
+        fun fromNameOrDefault(name: String?): BrewLocationType =
+            entries.firstOrNull {
+                it.name.equals(name, ignoreCase = true) || it.label.equals(name, ignoreCase = true)
+            } ?: HOME
+    }
+}
+
 enum class FilterDripper(val label: String) {
     HARIO_V60_01("Hario V60"),
     ORIGAMI("Origami"),

@@ -3,6 +3,7 @@ package com.brewledger.app.ui.i18n
 import android.content.Context
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.brewledger.app.data.BeanStorageState
+import com.brewledger.app.data.BrewLocationType
 import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.DrinkType
 import com.brewledger.app.data.ExtractionLevel
@@ -264,8 +265,39 @@ data class AppStrings(
     val overallScorePrefix: String,
     val quickTagHot: String,
     val quickTagWarm: String,
-    val quickTagCool: String
+    val quickTagCool: String,
+    // Brew Location (Home / Coffee Shop / Meticulous)
+    val locationLabel: String,
+    val locationHome: String,
+    val locationCoffeeShop: String,
+    val locationMeticulous: String,
+    val coffeeShopNameLabel: String,
+    val coffeeShopNamePlaceholder: String,
+    // Compact Log Filters & Voice Search
+    val filterMethodLabel: String,
+    val filterBeansLabel: String,
+    val filterLocationLabel: String,
+    val speakSearchContentDesc: String,
+    // Shelf vs Catalog & Bag Weight
+    val shelfTabLabel: String,
+    val catalogTabLabel: String,
+    val remainingWeightLabel: String,
+    val bagWeightLabel: String,
+    val leftSuffix: String,
+    val addToShelfCta: String,
+    val onShelfBadge: String,
+    val removeFromShelfCta: String,
+    val manageShelfCta: String,
+    val emptyShelfTitle: String,
+    val emptyShelfBody: String,
+    val browseCatalogCta: String
 )
+
+fun AppStrings.locationTypeLabel(type: BrewLocationType): String = when (type) {
+    BrewLocationType.HOME -> locationHome
+    BrewLocationType.COFFEE_SHOP -> locationCoffeeShop
+    BrewLocationType.METICULOUS -> locationMeticulous
+}
 
 fun AppStrings.brewModeLabel(mode: BrewMode): String = when (mode) {
     BrewMode.ESPRESSO -> modeEspresso
@@ -442,7 +474,7 @@ val EnglishStrings = AppStrings(
     totalBrewsMetric = "Total Brews",
     dialedInMetric = "Dialed In",
     favoritesMetric = "Favorites",
-    searchPlaceholder = "Search beans, grind, aroma, notes...",
+    searchPlaceholder = "Beans, grind, aroma, location…",
     filterAllBrews = "All Brews",
     filterAllBeans = "All Beans",
     filterAllMethods = "All",
@@ -477,7 +509,7 @@ val EnglishStrings = AppStrings(
     addBeanCta = "Add Bean",
     substanceCoffeesTitle = "Substance Café",
     lotsSuffix = "lots",
-    searchBeansPlaceholder = "Search coffee, origin, notes…",
+    searchBeansPlaceholder = "Coffee, origin, notes…",
     noMatchingBeansTitle = "No beans match your filters",
     clearFiltersCta = "Clear filters",
     equipmentAndWaterTitle = "Equipment & Water",
@@ -614,7 +646,29 @@ val EnglishStrings = AppStrings(
     overallScorePrefix = "Avg",
     quickTagHot = "Hot",
     quickTagWarm = "Warm",
-    quickTagCool = "Cool"
+    quickTagCool = "Cool",
+    locationLabel = "LOCATION",
+    locationHome = "Home",
+    locationCoffeeShop = "Coffee Shop",
+    locationMeticulous = "Meticulous",
+    coffeeShopNameLabel = "Coffee shop / Location",
+    coffeeShopNamePlaceholder = "e.g., Substance Café, Paris",
+    filterMethodLabel = "Method",
+    filterBeansLabel = "Beans",
+    filterLocationLabel = "Location",
+    speakSearchContentDesc = "Voice search",
+    shelfTabLabel = "Shelf",
+    catalogTabLabel = "Catalog",
+    remainingWeightLabel = "Remaining (g)",
+    bagWeightLabel = "Bag size (g)",
+    leftSuffix = "left",
+    addToShelfCta = "Add to Shelf",
+    onShelfBadge = "On Shelf",
+    removeFromShelfCta = "Remove from Shelf",
+    manageShelfCta = "Manage Shelf",
+    emptyShelfTitle = "Your shelf is empty",
+    emptyShelfBody = "Add a bag you own or pick one from the Catalog to track remaining grams.",
+    browseCatalogCta = "Browse Catalog"
 )
 
 val FrenchStrings = AppStrings(
@@ -697,7 +751,7 @@ val FrenchStrings = AppStrings(
     totalBrewsMetric = "Extractions",
     dialedInMetric = "Réglés",
     favoritesMetric = "Favoris",
-    searchPlaceholder = "Rechercher café, mouture, arômes, notes...",
+    searchPlaceholder = "Café, mouture, arômes, lieu…",
     filterAllBrews = "Tous",
     filterAllBeans = "Tous les grains",
     filterAllMethods = "Tout",
@@ -732,7 +786,7 @@ val FrenchStrings = AppStrings(
     addBeanCta = "Ajouter",
     substanceCoffeesTitle = "Substance Café",
     lotsSuffix = "lots",
-    searchBeansPlaceholder = "Rechercher café, origine, notes…",
+    searchBeansPlaceholder = "Café, origine, notes…",
     noMatchingBeansTitle = "Aucun café ne correspond aux filtres",
     clearFiltersCta = "Réinitialiser",
     equipmentAndWaterTitle = "Matériel & Eau",
@@ -869,7 +923,29 @@ val FrenchStrings = AppStrings(
     overallScorePrefix = "Moy.",
     quickTagHot = "Chaud",
     quickTagWarm = "Tiède",
-    quickTagCool = "Froid"
+    quickTagCool = "Froid",
+    locationLabel = "LIEU",
+    locationHome = "Maison",
+    locationCoffeeShop = "Coffee Shop",
+    locationMeticulous = "Meticulous",
+    coffeeShopNameLabel = "Coffee shop / Lieu",
+    coffeeShopNamePlaceholder = "ex. Substance Café, Paris",
+    filterMethodLabel = "Méthode",
+    filterBeansLabel = "Grains",
+    filterLocationLabel = "Localisation",
+    speakSearchContentDesc = "Recherche vocale",
+    shelfTabLabel = "Étagère",
+    catalogTabLabel = "Catalogue",
+    remainingWeightLabel = "Restant (g)",
+    bagWeightLabel = "Sachet (g)",
+    leftSuffix = "restant",
+    addToShelfCta = "Ajouter à l'étagère",
+    onShelfBadge = "Sur l'étagère",
+    removeFromShelfCta = "Retirer de l'étagère",
+    manageShelfCta = "Gérer l'étagère",
+    emptyShelfTitle = "Votre étagère est vide",
+    emptyShelfBody = "Ajoutez un paquet ou choisissez un café du Catalogue pour suivre le poids restant.",
+    browseCatalogCta = "Parcourir le catalogue"
 )
 
 val ChineseStrings = AppStrings(
@@ -952,7 +1028,7 @@ val ChineseStrings = AppStrings(
     totalBrewsMetric = "总冲煮数",
     dialedInMetric = "已调好",
     favoritesMetric = "收藏",
-    searchPlaceholder = "搜索咖啡豆、研磨度、香气、笔记...",
+    searchPlaceholder = "咖啡豆、研磨度、香气、地点…",
     filterAllBrews = "全部记录",
     filterAllBeans = "全部豆子",
     filterAllMethods = "全部",
@@ -987,7 +1063,7 @@ val ChineseStrings = AppStrings(
     addBeanCta = "添加豆子",
     substanceCoffeesTitle = "Substance Café",
     lotsSuffix = "款",
-    searchBeansPlaceholder = "搜索豆名、产地、风味…",
+    searchBeansPlaceholder = "豆名、产地、风味…",
     noMatchingBeansTitle = "没有符合筛选条件的咖啡豆",
     clearFiltersCta = "清除筛选",
     equipmentAndWaterTitle = "器具与水质",
@@ -1124,7 +1200,29 @@ val ChineseStrings = AppStrings(
     overallScorePrefix = "综合",
     quickTagHot = "热饮",
     quickTagWarm = "温凉",
-    quickTagCool = "冷饮"
+    quickTagCool = "冷饮",
+    locationLabel = "地点",
+    locationHome = "在家",
+    locationCoffeeShop = "咖啡馆",
+    locationMeticulous = "Meticulous",
+    coffeeShopNameLabel = "咖啡馆 / 地点",
+    coffeeShopNamePlaceholder = "如：Substance Café, 巴黎",
+    filterMethodLabel = "方式",
+    filterBeansLabel = "豆子",
+    filterLocationLabel = "地点",
+    speakSearchContentDesc = "语音搜索",
+    shelfTabLabel = "豆架",
+    catalogTabLabel = "目录",
+    remainingWeightLabel = "剩余克重 (g)",
+    bagWeightLabel = "整袋克重 (g)",
+    leftSuffix = "剩余",
+    addToShelfCta = "加入豆架",
+    onShelfBadge = "在豆架",
+    removeFromShelfCta = "移出豆架",
+    manageShelfCta = "管理豆架",
+    emptyShelfTitle = "豆架暂无咖啡豆",
+    emptyShelfBody = "添加您手头的豆子或从目录加入，即可追踪剩余克重。",
+    browseCatalogCta = "浏览目录"
 )
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {

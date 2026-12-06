@@ -26,6 +26,10 @@ data class CoffeeBeanEntity(
     val tastingNotes: String = "",
     val comments: String = "",
     val isSubstanceCatalog: Boolean = false,
+    val isOnShelf: Boolean = true,
+    val remainingGrams: Double? = null,
+    val bagWeightGrams: Double? = null,
+    val catalogSource: String = "",
     val isArchived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val syncUuid: String = UUID.randomUUID().toString(),
@@ -134,7 +138,9 @@ data class BrewEntryEntity(
     val lastSyncedHash: String? = null,
     val isDeleted: Boolean = false,
     val meticulousShotId: String? = null,
-    val hasShotGraph: Boolean = false
+    val hasShotGraph: Boolean = false,
+    val locationType: String = BrewLocationType.HOME.name,
+    val locationName: String = ""
 )
 
 @Entity(

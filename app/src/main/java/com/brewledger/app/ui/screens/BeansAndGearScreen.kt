@@ -1,5 +1,13 @@
 package com.brewledger.app.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,14 +35,26 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WifiFind
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,11 +63,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -57,10 +79,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -72,15 +96,6 @@ import com.brewledger.app.data.EquipmentProfileEntity
 import com.brewledger.app.data.PourSchedulePreferences
 import com.brewledger.app.data.RoastLevel
 import com.brewledger.app.data.SavedPourStep
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.WifiFind
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Switch
 import com.brewledger.app.meticulous.DiscoveredMachine
 import com.brewledger.app.meticulous.MeticulousConfigState
 import com.brewledger.app.meticulous.MeticulousConnectionStatus
@@ -92,11 +107,16 @@ import com.brewledger.app.ui.i18n.LocalStrings
 import com.brewledger.app.ui.i18n.roastLevelLabel
 import com.brewledger.app.ui.i18n.storageStateLabel
 import com.brewledger.app.ui.theme.DialedInGreen
+import com.brewledger.app.ui.theme.ExtractionUnderColor
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private enum class BeansViewTab {
+    SHELF, CATALOG
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +131,9 @@ fun BeansAndGearScreen(
     onBrewWithBean: (CoffeeBeanEntity) -> Unit,
     onSaveBean: (CoffeeBeanEntity, Boolean) -> Unit,
     onDeleteBean: (CoffeeBeanEntity) -> Unit,
+    onAddBeanToShelf: (CoffeeBeanEntity, Double) -> Unit = { _, _ -> },
+    onRemoveBeanFromShelf: (CoffeeBeanEntity) -> Unit = {},
+    onUpdateBeanRemainingGrams: (CoffeeBeanEntity, Double) -> Unit = { _, _ -> },
     onSaveEquipment: (EquipmentProfileEntity) -> Unit,
     meticulousConfig: MeticulousConfigState = MeticulousConfigState(),
     meticulousLiveState: MeticulousLiveState = MeticulousLiveState(),
@@ -130,9 +153,12 @@ fun BeansAndGearScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val listState = rememberLazyListState()
+    var activeTab by rememberSaveable { mutableStateOf(BeansViewTab.SHELF) }
     var editingBean by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
     var isCreatingNewBean by remember { mutableStateOf(false) }
+    var beanToAddToShelf by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
 
     var editableSchedule by remember(customPourSchedule, strings.language) {
         mutableStateOf(
@@ -165,21 +191,47 @@ fun BeansAndGearScreen(
     var selectedFlavorFilter by remember { mutableStateOf<String?>(null) }
     var dialedInOnly by remember { mutableStateOf(false) }
 
+    val beanVoiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                beanSearchQuery = spoken
+            }
+        }
+    }
+
     val dialedInBeanIds = remember(brews) {
         brews.filter { it.isDialedIn }.mapNotNull { it.coffeeBeanId }.toSet()
     }
 
-    val availableProcesses = remember(beans, strings.language) {
-        val present = beans.map { BeanLocalizer.localize(it, strings.language).processCategory }.toSet()
+    val allShelfBeansCount = remember(beans) { beans.count { it.isOnShelf } }
+    val allCatalogBeansCount = remember(beans) {
+        beans.count { it.isSubstanceCatalog || it.catalogSource.isNotBlank() }
+    }
+
+    val tabBeans = remember(beans, activeTab) {
+        when (activeTab) {
+            BeansViewTab.SHELF -> beans.filter { it.isOnShelf }
+            BeansViewTab.CATALOG -> beans.filter { it.isSubstanceCatalog || it.catalogSource.isNotBlank() }
+        }
+    }
+
+    val availableProcesses = remember(tabBeans, strings.language) {
+        val present = tabBeans.map { BeanLocalizer.localize(it, strings.language).processCategory }.toSet()
         listOf("washed", "natural", "hybrid", "honey").filter { it in present }
     }
-    val availableFlavors = remember(beans, strings.language) {
-        val present = beans.map { BeanLocalizer.localize(it, strings.language).flavorProfile }.toSet()
+    val availableFlavors = remember(tabBeans, strings.language) {
+        val present = tabBeans.map { BeanLocalizer.localize(it, strings.language).flavorProfile }.toSet()
         listOf("floral", "fruity", "chocolate").filter { it in present }
     }
 
     val filteredBeans = remember(
-        beans,
+        tabBeans,
         beanSearchQuery,
         selectedProcessFilter,
         selectedFlavorFilter,
@@ -188,7 +240,7 @@ fun BeansAndGearScreen(
         strings.language
     ) {
         val q = beanSearchQuery.trim().lowercase(Locale.ROOT)
-        beans.filter { bean ->
+        tabBeans.filter { bean ->
             val localized = BeanLocalizer.localize(bean, strings.language)
             val matchesProcess = selectedProcessFilter == null || localized.processCategory == selectedProcessFilter
             val matchesFlavor = selectedFlavorFilter == null || localized.flavorProfile == selectedFlavorFilter
@@ -208,8 +260,13 @@ fun BeansAndGearScreen(
         }
     }
 
-    val customBeans = remember(filteredBeans) { filteredBeans.filter { !it.isSubstanceCatalog } }
-    val substanceBeans = remember(filteredBeans) { filteredBeans.filter { it.isSubstanceCatalog } }
+    val catalogGroupedBySource = remember(filteredBeans, activeTab) {
+        if (activeTab != BeansViewTab.CATALOG) {
+            emptyMap()
+        } else {
+            filteredBeans.groupBy { it.catalogSource.ifBlank { strings.substanceCoffeesTitle } }
+        }
+    }
     val hasActiveBeanFilter = beanSearchQuery.isNotBlank() ||
         selectedProcessFilter != null ||
         selectedFlavorFilter != null ||
@@ -250,7 +307,10 @@ fun BeansAndGearScreen(
                         editingBean = CoffeeBeanEntity(
                             name = "",
                             roastDateEpochMillis = System.currentTimeMillis(),
-                            isSubstanceCatalog = false
+                            isSubstanceCatalog = false,
+                            isOnShelf = true,
+                            remainingGrams = 250.0,
+                            bagWeightGrams = 250.0
                         )
                     },
                     shape = RoundedCornerShape(14.dp)
@@ -262,7 +322,64 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Top Search & Filter Controls
+        // Shelf vs Catalog Segmented Switcher
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        Triple(BeansViewTab.SHELF, "${strings.shelfTabLabel} ($allShelfBeansCount)", Icons.Filled.Inventory2),
+                        Triple(BeansViewTab.CATALOG, "${strings.catalogTabLabel} ($allCatalogBeansCount)", Icons.Filled.Storefront)
+                    ).forEach { (tab, label, icon) ->
+                        val selected = activeTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { activeTab = tab }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top Search & Filter Controls (no "Search"/"Rechercher" word + speech-to-text mic)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -270,13 +387,42 @@ fun BeansAndGearScreen(
                     onValueChange = { beanSearchQuery = it },
                     placeholder = { Text(strings.searchBeansPlaceholder) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = if (beanSearchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { beanSearchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = strings.clearFiltersCta)
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (beanSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { beanSearchQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = strings.clearFiltersCta)
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(
+                                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                        )
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, strings.speakSearchContentDesc)
+                                    }
+                                    try {
+                                        beanVoiceSearchLauncher.launch(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(
+                                            context,
+                                            "Speech recognition not available on this device",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Mic,
+                                    contentDescription = strings.speakSearchContentDesc,
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
                             }
                         }
-                    } else null,
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -345,7 +491,66 @@ fun BeansAndGearScreen(
             }
         }
 
-        if (hasActiveBeanFilter && customBeans.isEmpty() && substanceBeans.isEmpty()) {
+        if (activeTab == BeansViewTab.SHELF && allShelfBeansCount == 0 && !hasActiveBeanFilter) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Inventory2,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = strings.emptyShelfTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.emptyShelfBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { activeTab = BeansViewTab.CATALOG },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.browseCatalogCta)
+                            }
+                            Button(
+                                onClick = {
+                                    isCreatingNewBean = true
+                                    editingBean = CoffeeBeanEntity(
+                                        name = "",
+                                        roastDateEpochMillis = System.currentTimeMillis(),
+                                        isSubstanceCatalog = false,
+                                        isOnShelf = true,
+                                        remainingGrams = 250.0,
+                                        bagWeightGrams = 250.0
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.addBeanCta)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (hasActiveBeanFilter && filteredBeans.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -382,65 +587,71 @@ fun BeansAndGearScreen(
             }
         }
 
-        if (customBeans.isNotEmpty()) {
-            items(customBeans, key = { it.id }) { bean ->
+        if (activeTab == BeansViewTab.SHELF) {
+            items(filteredBeans, key = { "shelf-${it.id}" }) { bean ->
                 val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
                 val dialedIn = beanBrews.firstOrNull { it.isDialedIn }
                 BeanLedgerCard(
                     bean = bean,
+                    isCatalogView = false,
                     shotCount = beanBrews.size,
                     dialedInBrew = dialedIn,
                     onBrewClick = { onBrewWithBean(bean) },
                     onEditClick = {
                         isCreatingNewBean = false
                         editingBean = bean
+                    },
+                    onAddToShelfClick = { beanToAddToShelf = bean },
+                    onAdjustRemainingGrams = { delta ->
+                        val current = bean.remainingGrams ?: 0.0
+                        onUpdateBeanRemainingGrams(bean, (current + delta).coerceAtLeast(0.0))
                     }
                 )
             }
-        }
-
-        if (substanceBeans.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = if (customBeans.isNotEmpty()) 6.dp else 0.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.substanceCoffeesTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            catalogGroupedBySource.forEach { (sourceName, sourceBeans) ->
+                item(key = "catalog-header-$sourceName") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${substanceBeans.size} ${strings.lotsSuffix}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = sourceName,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f)
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${sourceBeans.size} ${strings.lotsSuffix}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
-            }
 
-            items(substanceBeans, key = { it.id }) { bean ->
-                val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
-                val dialedIn = beanBrews.firstOrNull { it.isDialedIn }
-                BeanLedgerCard(
-                    bean = bean,
-                    shotCount = beanBrews.size,
-                    dialedInBrew = dialedIn,
-                    onBrewClick = { onBrewWithBean(bean) },
-                    onEditClick = {
-                        isCreatingNewBean = false
-                        editingBean = bean
-                    }
-                )
+                items(sourceBeans, key = { "catalog-${it.id}" }) { bean ->
+                    val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
+                    val dialedIn = beanBrews.firstOrNull { it.isDialedIn }
+                    BeanLedgerCard(
+                        bean = bean,
+                        isCatalogView = true,
+                        shotCount = beanBrews.size,
+                        dialedInBrew = dialedIn,
+                        onBrewClick = { onBrewWithBean(bean) },
+                        onEditClick = {
+                            isCreatingNewBean = false
+                            editingBean = bean
+                        },
+                        onAddToShelfClick = { beanToAddToShelf = bean }
+                    )
+                }
             }
         }
 
@@ -777,18 +988,101 @@ fun BeansAndGearScreen(
                 }
             } else {
                 null
+            },
+            onRemoveFromShelf = if (!isCreatingNewBean && beanToEdit.isOnShelf && (beanToEdit.isSubstanceCatalog || beanToEdit.catalogSource.isNotBlank())) {
+                {
+                    onRemoveBeanFromShelf(beanToEdit)
+                    editingBean = null
+                }
+            } else {
+                null
+            }
+        )
+    }
+
+    beanToAddToShelf?.let { catalogBean ->
+        AddToShelfWeightDialog(
+            beanName = BeanLocalizer.localizeCoffeeName(catalogBean.name, strings.language),
+            onDismiss = { beanToAddToShelf = null },
+            onConfirm = { weightGrams ->
+                onAddBeanToShelf(catalogBean, weightGrams)
+                beanToAddToShelf = null
             }
         )
     }
 }
 
 @Composable
+private fun AddToShelfWeightDialog(
+    beanName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Double) -> Unit
+) {
+    val strings = LocalStrings.current
+    var weightText by remember { mutableStateOf("250") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.addToShelfCta) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = beanName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(100, 200, 250, 500).forEach { grams ->
+                        FilterChip(
+                            selected = weightText == grams.toString(),
+                            onClick = { weightText = grams.toString() },
+                            label = { Text("${grams}g", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = weightText,
+                    onValueChange = { weightText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) },
+                    label = { Text(strings.bagWeightLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = weightText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 250.0
+                    onConfirm(parsed)
+                },
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(strings.addToShelfCta)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelLabel)
+            }
+        }
+    )
+}
+
+@Composable
 private fun BeanLedgerCard(
     bean: CoffeeBeanEntity,
+    isCatalogView: Boolean,
     shotCount: Int,
     dialedInBrew: BrewEntryEntity?,
     onBrewClick: () -> Unit,
-    onEditClick: () -> Unit
+    onEditClick: () -> Unit,
+    onAddToShelfClick: () -> Unit = {},
+    onAdjustRemainingGrams: (Double) -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val localized = BeanLocalizer.localize(bean, strings.language)
@@ -840,6 +1134,104 @@ private fun BeanLedgerCard(
                 }
             }
 
+            // Remaining bag weight bar for Shelf beans
+            if (!isCatalogView && bean.isOnShelf) {
+                val remaining = bean.remainingGrams
+                val bagTotal = bean.bagWeightGrams?.takeIf { it > 0.0 } ?: remaining?.takeIf { it > 0.0 }
+                val progress = if (remaining != null && bagTotal != null && bagTotal > 0.0) {
+                    (remaining / bagTotal).toFloat().coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val isLow = remaining != null && remaining <= 40.0
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLow) ExtractionUnderColor.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Inventory2,
+                                    contentDescription = null,
+                                    tint = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (remaining != null) {
+                                        buildString {
+                                            append(BrewMath.formatGrams(remaining))
+                                            if (bagTotal != null && bagTotal != remaining) {
+                                                append(" / ${BrewMath.formatGrams(bagTotal)}")
+                                            }
+                                            append(" ${strings.leftSuffix}")
+                                        }
+                                    } else {
+                                        strings.remainingWeightLabel
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onAdjustRemainingGrams(-18.0) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Remove,
+                                        contentDescription = "-18g",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onAdjustRemainingGrams(50.0) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = "+50g",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (remaining != null && bagTotal != null && bagTotal > 0.0) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -847,6 +1239,15 @@ private fun BeanLedgerCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (isCatalogView && bean.isOnShelf) {
+                    BeanInfoPill(
+                        text = buildString {
+                            append("✓ ${strings.onShelfBadge}")
+                            bean.remainingGrams?.let { append(" · ${BrewMath.formatGrams(it)}") }
+                        },
+                        highlighted = true
+                    )
+                }
                 // Process pill comes BEFORE flavor profile pill
                 if (localized.process.isNotBlank()) {
                     BeanInfoPill(
@@ -934,14 +1335,26 @@ private fun BeanLedgerCard(
                     color = MaterialTheme.colorScheme.secondary,
                     fontWeight = FontWeight.SemiBold
                 )
-                Button(
-                    onClick = onBrewClick,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Filled.LocalCafe, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(BeanLocalizer.brewThisBeanLabel(strings.language))
+                if (isCatalogView && !bean.isOnShelf) {
+                    FilledTonalButton(
+                        onClick = onAddToShelfClick,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.addToShelfCta)
+                    }
+                } else {
+                    Button(
+                        onClick = onBrewClick,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.LocalCafe, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(BeanLocalizer.brewThisBeanLabel(strings.language))
+                    }
                 }
             }
         }
@@ -983,8 +1396,10 @@ private fun BeanEditorSheet(
     isNew: Boolean,
     onDismiss: () -> Unit,
     onSave: (CoffeeBeanEntity) -> Unit,
-    onDelete: (() -> Unit)?
+    onDelete: (() -> Unit)?,
+    onRemoveFromShelf: (() -> Unit)? = null
 ) {
+    val strings = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(initialBean.name) }
     var roaster by remember { mutableStateOf(initialBean.roaster) }
@@ -997,6 +1412,21 @@ private fun BeanEditorSheet(
     var tastingNotes by remember { mutableStateOf(initialBean.tastingNotes) }
     var comments by remember { mutableStateOf(initialBean.comments) }
     var roastDateMillis by remember { mutableStateOf(initialBean.roastDateEpochMillis) }
+    var isOnShelf by remember { mutableStateOf(initialBean.isOnShelf) }
+    var remainingGramsText by remember {
+        mutableStateOf(
+            initialBean.remainingGrams?.let {
+                if (it % 1.0 == 0.0) it.toInt().toString() else String.format(Locale.US, "%.1f", it)
+            }.orEmpty()
+        )
+    }
+    var bagWeightGramsText by remember {
+        mutableStateOf(
+            initialBean.bagWeightGrams?.let {
+                if (it % 1.0 == 0.0) it.toInt().toString() else String.format(Locale.US, "%.1f", it)
+            }.orEmpty()
+        )
+    }
     var showDatePicker by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -1016,16 +1446,87 @@ private fun BeanEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isNew) "Add Coffee Bean" else "Edit Coffee Bean",
+                    text = if (isNew) strings.addBeanSheetTitle else strings.editBeanSheetTitle,
                     style = MaterialTheme.typography.headlineSmall
                 )
                 if (onDelete != null) {
                     IconButton(onClick = onDelete) {
                         Icon(
                             Icons.Filled.Delete,
-                            contentDescription = "Delete bean",
+                            contentDescription = strings.deleteLabel,
                             tint = MaterialTheme.colorScheme.error
                         )
+                    }
+                }
+            }
+
+            // Shelf & Bag Weight Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Inventory2,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.onShelfBadge,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Switch(
+                            checked = isOnShelf,
+                            onCheckedChange = { checked ->
+                                isOnShelf = checked
+                                if (checked && remainingGramsText.isBlank()) {
+                                    remainingGramsText = bagWeightGramsText.ifBlank { "250" }
+                                    if (bagWeightGramsText.isBlank()) bagWeightGramsText = "250"
+                                }
+                            }
+                        )
+                    }
+                    AnimatedVisibility(visible = isOnShelf) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = remainingGramsText,
+                                onValueChange = { remainingGramsText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) },
+                                label = { Text(strings.remainingWeightLabel) },
+                                placeholder = { Text("250") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = bagWeightGramsText,
+                                onValueChange = { bagWeightGramsText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(6) },
+                                label = { Text(strings.bagWeightLabel) },
+                                placeholder = { Text("250") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -1033,7 +1534,7 @@ private fun BeanEditorSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Coffee Name *") },
+                label = { Text("${strings.coffeeNameLabel} *") },
                 placeholder = { Text("e.g., Ethiopia Bedaye") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -1042,7 +1543,7 @@ private fun BeanEditorSheet(
             OutlinedTextField(
                 value = roaster,
                 onValueChange = { roaster = it },
-                label = { Text("Roaster") },
+                label = { Text(strings.roasterLabel) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1051,7 +1552,7 @@ private fun BeanEditorSheet(
                 OutlinedTextField(
                     value = origin,
                     onValueChange = { origin = it },
-                    label = { Text("Origin") },
+                    label = { Text(strings.originLabel) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
@@ -1070,7 +1571,7 @@ private fun BeanEditorSheet(
                 OutlinedTextField(
                     value = process,
                     onValueChange = { process = it },
-                    label = { Text("Process") },
+                    label = { Text(strings.processLabel) },
                     placeholder = { Text("Washed / Natural") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -1079,7 +1580,7 @@ private fun BeanEditorSheet(
                 OutlinedTextField(
                     value = variety,
                     onValueChange = { variety = it },
-                    label = { Text("Variety") },
+                    label = { Text(strings.varietalLabel) },
                     placeholder = { Text("Geisha / Heirloom") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -1088,7 +1589,7 @@ private fun BeanEditorSheet(
             }
 
             Text(
-                text = "ROAST LEVEL",
+                text = strings.roastLevelLabel.uppercase(Locale.ROOT),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1102,13 +1603,13 @@ private fun BeanEditorSheet(
                     FilterChip(
                         selected = roastLevel == level,
                         onClick = { roastLevel = level },
-                        label = { Text(level.label) }
+                        label = { Text(strings.roastLevelLabel(level)) }
                     )
                 }
             }
 
             Text(
-                text = "STORAGE STATE",
+                text = strings.storageStateLabel.uppercase(Locale.ROOT),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1125,7 +1626,7 @@ private fun BeanEditorSheet(
                         } else {
                             null
                         },
-                        label = { Text(state.label) },
+                        label = { Text(strings.storageStateLabel(state)) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1156,7 +1657,7 @@ private fun BeanEditorSheet(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Roast Date",
+                            text = strings.roastDateLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1186,7 +1687,7 @@ private fun BeanEditorSheet(
             OutlinedTextField(
                 value = tastingNotes,
                 onValueChange = { tastingNotes = it },
-                label = { Text("Bag Tasting Notes") },
+                label = { Text(strings.tastingNotesBeanLabel) },
                 placeholder = { Text("e.g., Jasmine, peach, bergamot") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -1201,6 +1702,16 @@ private fun BeanEditorSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            if (onRemoveFromShelf != null) {
+                OutlinedButton(
+                    onClick = onRemoveFromShelf,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(strings.removeFromShelfCta)
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1210,7 +1721,7 @@ private fun BeanEditorSheet(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Cancel")
+                    Text(strings.cancelLabel)
                 }
                 Button(
                     onClick = {
@@ -1221,6 +1732,16 @@ private fun BeanEditorSheet(
                                 initialBean.frozenDateEpochMillis ?: now
                             } else {
                                 null
+                            }
+                            val parsedRemaining = if (isOnShelf) {
+                                remainingGramsText.toDoubleOrNull()?.coerceAtLeast(0.0)
+                            } else {
+                                null
+                            }
+                            val parsedBag = if (isOnShelf) {
+                                bagWeightGramsText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: parsedRemaining
+                            } else {
+                                initialBean.bagWeightGrams
                             }
                             onSave(
                                 initialBean.copy(
@@ -1235,7 +1756,10 @@ private fun BeanEditorSheet(
                                     variety = variety.trim(),
                                     process = process.trim(),
                                     tastingNotes = tastingNotes.trim(),
-                                    comments = comments.trim()
+                                    comments = comments.trim(),
+                                    isOnShelf = isOnShelf,
+                                    remainingGrams = parsedRemaining,
+                                    bagWeightGrams = parsedBag
                                 )
                             )
                         }
@@ -1246,7 +1770,7 @@ private fun BeanEditorSheet(
                 ) {
                     Icon(Icons.Filled.Coffee, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isNew) "Save Bean" else "Update Bean")
+                    Text(strings.saveBeanCta)
                 }
             }
             Spacer(Modifier.height(18.dp))

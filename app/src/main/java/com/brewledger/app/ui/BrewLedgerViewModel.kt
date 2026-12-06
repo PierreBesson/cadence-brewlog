@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.brewledger.app.data.BeanStorageState
 import com.brewledger.app.data.BrewEntryEntity
+import com.brewledger.app.data.BrewLocationType
 import com.brewledger.app.data.BrewMath
 import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.BrewModeStore
@@ -116,7 +117,9 @@ data class ActiveBrewState(
     val showStirReminder: Boolean = false,
     val loadedFromLabel: String? = null,
     val pendingShotTelemetry: ShotTelemetryEntity? = null,
-    val pendingMeticulousShotId: String? = null
+    val pendingMeticulousShotId: String? = null,
+    val locationType: BrewLocationType = BrewLocationType.HOME,
+    val locationName: String = ""
 ) {
     val isTimerRunning: Boolean
         get() = timerPhase == TimerPhase.PRE_INFUSION || timerPhase == TimerPhase.EXTRACTING
@@ -132,7 +135,9 @@ data class LedgerUiState(
     val searchQuery: String = "",
     val filter: LedgerFilter = LedgerFilter.ALL,
     val methodFilter: LedgerMethodFilter = LedgerMethodFilter.ALL,
-    val selectedBeanFilterId: Long? = null
+    val selectedBeanFilterId: Long? = null,
+    val selectedProcessFilter: String? = null,
+    val locationFilter: BrewLocationType? = null
 )
 
 class BrewLedgerViewModel(
@@ -229,8 +234,11 @@ class BrewLedgerViewModel(
 
     val filteredBrews: StateFlow<List<BrewEntryEntity>> = combine(
         allBrews,
+        allBeans,
         _ledgerState
-    ) { brews, filterState ->
+    ) { brews, beans, filterState ->
+        val beansById = beans.associateBy { it.id }
+        val beansByNameLower = beans.associateBy { it.name.lowercase(Locale.ROOT) }
         brews.filter { brew ->
             val matchesFilter = when (filterState.filter) {
                 LedgerFilter.ALL -> true
@@ -245,17 +253,30 @@ class BrewLedgerViewModel(
             }
             val matchesBean = filterState.selectedBeanFilterId == null ||
                 brew.coffeeBeanId == filterState.selectedBeanFilterId
-            val query = filterState.searchQuery.trim().lowercase()
+            val matchesProcess = filterState.selectedProcessFilter == null || run {
+                val matchedBean = brew.coffeeBeanId?.let { beansById[it] }
+                    ?: beansByNameLower[brew.coffeeNameSnapshot.lowercase(Locale.ROOT)]
+                matchedBean != null &&
+                    com.brewledger.app.ui.i18n.BeanLocalizer.localize(
+                        matchedBean,
+                        com.brewledger.app.ui.i18n.AppLanguage.ENGLISH
+                    ).processCategory == filterState.selectedProcessFilter
+            }
+            val brewLocation = BrewLocationType.fromNameOrDefault(brew.locationType)
+            val matchesLocation = filterState.locationFilter == null || brewLocation == filterState.locationFilter
+            val query = filterState.searchQuery.trim().lowercase(Locale.ROOT)
             val matchesQuery = query.isEmpty() ||
-                brew.coffeeNameSnapshot.lowercase().contains(query) ||
+                brew.coffeeNameSnapshot.lowercase(Locale.ROOT).contains(query) ||
                 com.brewledger.app.ui.i18n.BeanLocalizer.allSearchableTextFor(brew.coffeeNameSnapshot)
-                    .lowercase().contains(query) ||
-                brew.roasterSnapshot.lowercase().contains(query) ||
-                brew.tastingNotes.lowercase().contains(query) ||
-                brew.dryAromaNotes.lowercase().contains(query) ||
-                brew.cooledNotes.lowercase().contains(query) ||
-                brew.grindSize.lowercase().contains(query)
-            matchesFilter && matchesMethod && matchesBean && matchesQuery
+                    .lowercase(Locale.ROOT).contains(query) ||
+                brew.roasterSnapshot.lowercase(Locale.ROOT).contains(query) ||
+                brew.tastingNotes.lowercase(Locale.ROOT).contains(query) ||
+                brew.dryAromaNotes.lowercase(Locale.ROOT).contains(query) ||
+                brew.cooledNotes.lowercase(Locale.ROOT).contains(query) ||
+                brew.grindSize.lowercase(Locale.ROOT).contains(query) ||
+                brew.locationName.lowercase(Locale.ROOT).contains(query) ||
+                brewLocation.label.lowercase(Locale.ROOT).contains(query)
+            matchesFilter && matchesMethod && matchesBean && matchesProcess && matchesLocation && matchesQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -269,8 +290,9 @@ class BrewLedgerViewModel(
         viewModelScope.launch {
             repository.seedInitialDataIfEmpty()
             activeBeans.collect { beans ->
-                if (_activeBrew.value.selectedBeanId == null && beans.isNotEmpty()) {
-                    selectBeanForBrewing(beans.first(), autoLoadRecipe = true)
+                val shelfBean = beans.firstOrNull { it.isOnShelf }
+                if (_activeBrew.value.selectedBeanId == null && shelfBean != null) {
+                    selectBeanForBrewing(shelfBean, autoLoadRecipe = true)
                 }
             }
         }
@@ -320,6 +342,7 @@ class BrewLedgerViewModel(
                                     timeSeconds = autoStop.finalTimeSeconds,
                                     yieldGrams = if (autoStop.finalWaterGrams >= 10.0) autoStop.finalWaterGrams else st.yieldGrams,
                                     pendingShotTelemetry = autoStop.telemetry,
+                                    locationType = BrewLocationType.METICULOUS,
                                     showStirReminder = autoStop.finalTimeSeconds >= 5.0,
                                     loadedFromLabel = "Meticulous Scale • ${BrewMath.formatGrams(autoStop.finalWaterGrams)}"
                                 )
@@ -864,6 +887,7 @@ class BrewLedgerViewModel(
                     it.yieldGrams
                 },
                 pendingShotTelemetry = filterResult?.telemetry ?: it.pendingShotTelemetry,
+                locationType = if (filterResult != null) BrewLocationType.METICULOUS else it.locationType,
                 loadedFromLabel = if (filterResult != null) {
                     "Meticulous Scale • ${BrewMath.formatGrams(filterResult.finalWaterGrams)}"
                 } else {
@@ -897,6 +921,14 @@ class BrewLedgerViewModel(
         }
     }
 
+    fun setBrewLocationType(locationType: BrewLocationType) {
+        _activeBrew.update { it.copy(locationType = locationType) }
+    }
+
+    fun updateBrewLocationName(locationName: String) {
+        _activeBrew.update { it.copy(locationName = locationName) }
+    }
+
     fun goToEvaluation() {
         if (_activeBrew.value.isTimerRunning) {
             stopShotTimer()
@@ -927,6 +959,17 @@ class BrewLedgerViewModel(
             equip?.waterProfile?.takeIf { it.isNotBlank() }?.let { add(it) }
             equip?.waterTdsPpm?.let { add("$it ppm") }
         }.joinToString(" • ")
+
+        val resolvedLocationType = when {
+            state.locationType == BrewLocationType.COFFEE_SHOP -> BrewLocationType.COFFEE_SHOP
+            state.pendingMeticulousShotId != null || state.pendingShotTelemetry != null -> BrewLocationType.METICULOUS
+            else -> state.locationType
+        }
+        val resolvedLocationName = if (resolvedLocationType == BrewLocationType.COFFEE_SHOP) {
+            state.locationName.trim()
+        } else {
+            ""
+        }
 
         val entry = BrewEntryEntity(
             coffeeBeanId = selectedBean?.id,
@@ -972,7 +1015,9 @@ class BrewLedgerViewModel(
             waterSnapshot = waterLabel,
             createdAt = System.currentTimeMillis(),
             meticulousShotId = state.pendingMeticulousShotId,
-            hasShotGraph = state.pendingShotTelemetry != null
+            hasShotGraph = state.pendingShotTelemetry != null,
+            locationType = resolvedLocationType.name,
+            locationName = resolvedLocationName
         )
 
         viewModelScope.launch {
@@ -980,6 +1025,16 @@ class BrewLedgerViewModel(
                 repository.logBrewWithTelemetry(entry, state.pendingShotTelemetry)
             } else {
                 repository.logBrew(entry)
+            }
+            // Auto-decrement remaining bag weight on Shelf beans (skip when drinking at a Coffee Shop)
+            if (selectedBean != null &&
+                selectedBean.isOnShelf &&
+                selectedBean.remainingGrams != null &&
+                resolvedLocationType != BrewLocationType.COFFEE_SHOP
+            ) {
+                val updatedRemaining = ((selectedBean.remainingGrams - state.doseGrams).coerceAtLeast(0.0) * 10.0)
+                    .roundToInt() / 10.0
+                repository.saveBean(selectedBean.copy(remainingGrams = updatedRemaining))
             }
             _activeBrew.value = if (isFilter) {
                 ActiveBrewState(
@@ -1008,6 +1063,8 @@ class BrewLedgerViewModel(
             }
             _snackbarMessage.value = when {
                 entry.isDialedIn -> "Dialed-in ${state.brewMode.label.lowercase()} saved ✓"
+                resolvedLocationType == BrewLocationType.COFFEE_SHOP && resolvedLocationName.isNotBlank() ->
+                    "Coffee shop brew saved ($resolvedLocationName)"
                 isFilter -> "Filter brew saved to Cadence"
                 else -> "Espresso shot saved to Cadence"
             }
@@ -1028,7 +1085,66 @@ class BrewLedgerViewModel(
     }
 
     fun setLedgerBeanFilter(beanId: Long?) {
-        _ledgerState.update { it.copy(selectedBeanFilterId = beanId) }
+        _ledgerState.update { it.copy(selectedBeanFilterId = beanId, selectedProcessFilter = null) }
+    }
+
+    fun setLedgerProcessFilter(processCategory: String?) {
+        _ledgerState.update { it.copy(selectedProcessFilter = processCategory, selectedBeanFilterId = null) }
+    }
+
+    fun setLedgerLocationFilter(locationType: BrewLocationType?) {
+        _ledgerState.update { it.copy(locationFilter = locationType) }
+    }
+
+    fun clearAllLedgerFilters() {
+        _ledgerState.update {
+            it.copy(
+                filter = LedgerFilter.ALL,
+                methodFilter = LedgerMethodFilter.ALL,
+                selectedBeanFilterId = null,
+                selectedProcessFilter = null,
+                locationFilter = null
+            )
+        }
+    }
+
+    fun addBeanToShelf(bean: CoffeeBeanEntity, bagWeightGrams: Double) {
+        val safeWeight = bagWeightGrams.coerceAtLeast(0.0)
+        viewModelScope.launch {
+            repository.saveBean(
+                bean.copy(
+                    isOnShelf = true,
+                    remainingGrams = safeWeight,
+                    bagWeightGrams = safeWeight
+                )
+            )
+            _snackbarMessage.value = "${bean.name} added to Shelf (${BrewMath.formatGrams(safeWeight)})"
+        }
+    }
+
+    fun removeBeanFromShelf(bean: CoffeeBeanEntity) {
+        viewModelScope.launch {
+            repository.saveBean(
+                bean.copy(
+                    isOnShelf = false,
+                    remainingGrams = null
+                )
+            )
+            _snackbarMessage.value = "${bean.name} removed from Shelf"
+        }
+    }
+
+    fun updateBeanRemainingGrams(bean: CoffeeBeanEntity, remainingGrams: Double) {
+        val safeWeight = (remainingGrams.coerceAtLeast(0.0) * 10.0).roundToInt() / 10.0
+        viewModelScope.launch {
+            repository.saveBean(
+                bean.copy(
+                    isOnShelf = true,
+                    remainingGrams = safeWeight,
+                    bagWeightGrams = bean.bagWeightGrams?.let { maxOf(it, safeWeight) } ?: safeWeight
+                )
+            )
+        }
     }
 
     fun toggleBrewFavorite(entry: BrewEntryEntity) {
@@ -1550,7 +1666,8 @@ class BrewLedgerViewModel(
                 timerElapsedMillis = (parsed.timeSeconds * 1000.0).toLong(),
                 loadedFromLabel = sourceLabel,
                 pendingShotTelemetry = parsed.telemetry,
-                pendingMeticulousShotId = parsed.shotId
+                pendingMeticulousShotId = parsed.shotId,
+                locationType = BrewLocationType.METICULOUS
             )
         }
     }
@@ -1600,7 +1717,8 @@ class BrewLedgerViewModel(
             waterSnapshot = waterLabel,
             createdAt = parsed.timestampMillis,
             meticulousShotId = shotId,
-            hasShotGraph = parsed.telemetry.samplesJson.length > 2
+            hasShotGraph = parsed.telemetry.samplesJson.length > 2,
+            locationType = BrewLocationType.METICULOUS.name
         )
         repository.logBrewWithTelemetry(entry, parsed.telemetry)
         if (emitSnackbar) {
@@ -1714,7 +1832,8 @@ class BrewLedgerViewModel(
                 timerElapsedMillis = (parsed.timeSeconds * 1000.0).toLong(),
                 loadedFromLabel = "Meticulous Pour-Over • ${parsed.profileName}",
                 pendingShotTelemetry = parsed.telemetry,
-                pendingMeticulousShotId = parsed.shotId
+                pendingMeticulousShotId = parsed.shotId,
+                locationType = BrewLocationType.METICULOUS
             )
         }
     }
@@ -1757,7 +1876,8 @@ class BrewLedgerViewModel(
             waterSnapshot = waterLabel,
             createdAt = parsed.timestampMillis,
             meticulousShotId = shotId,
-            hasShotGraph = parsed.telemetry.samplesJson.length > 2
+            hasShotGraph = parsed.telemetry.samplesJson.length > 2,
+            locationType = BrewLocationType.METICULOUS.name
         )
         repository.logBrewWithTelemetry(entry, parsed.telemetry)
         _snackbarMessage.value = "Imported Pour-Over (${BrewMath.formatGrams(parsed.waterGrams)} in ${BrewMath.formatMinSec(parsed.timeSeconds)})"

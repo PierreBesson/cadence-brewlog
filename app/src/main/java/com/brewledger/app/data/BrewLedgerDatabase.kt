@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShotProfileEntity::class,
         ShotTelemetryEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class BrewLedgerDatabase : RoomDatabase() {
@@ -135,6 +135,24 @@ abstract class BrewLedgerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE coffee_beans ADD COLUMN isOnShelf INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE coffee_beans ADD COLUMN remainingGrams REAL")
+                db.execSQL("ALTER TABLE coffee_beans ADD COLUMN bagWeightGrams REAL")
+                db.execSQL("ALTER TABLE coffee_beans ADD COLUMN catalogSource TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE coffee_beans SET catalogSource = 'Substance Café', isOnShelf = 0 WHERE isSubstanceCatalog = 1"
+                )
+
+                db.execSQL("ALTER TABLE brew_entries ADD COLUMN locationType TEXT NOT NULL DEFAULT 'HOME'")
+                db.execSQL("ALTER TABLE brew_entries ADD COLUMN locationName TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE brew_entries SET locationType = 'METICULOUS' WHERE meticulousShotId IS NOT NULL OR hasShotGraph = 1"
+                )
+            }
+        }
+
         fun getInstance(context: Context): BrewLedgerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -142,7 +160,7 @@ abstract class BrewLedgerDatabase : RoomDatabase() {
                     BrewLedgerDatabase::class.java,
                     "brew_ledger.db"
                 )
-                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

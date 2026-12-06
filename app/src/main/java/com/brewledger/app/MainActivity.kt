@@ -841,6 +841,14 @@ fun BrewLedgerApp(
                     onApplyMeasuredWeightToDose = viewModel::applyMeasuredWeightToDose,
                     onToggleFilterAutoStart = viewModel::toggleFilterAutoStartArmed,
                     onPourScheduleChanged = viewModel::updateActivePourSchedule,
+                    recentCoffeeShops = remember(allBrews) {
+                        allBrews
+                            .filter { it.locationName.isNotBlank() }
+                            .map { it.locationName.trim() }
+                            .distinct()
+                    },
+                    onSelectLocationType = viewModel::setBrewLocationType,
+                    onUpdateLocationName = viewModel::updateBrewLocationName,
                     modifier = Modifier
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)
@@ -857,6 +865,9 @@ fun BrewLedgerApp(
                 onFilterChange = viewModel::setLedgerFilter,
                 onMethodFilterChange = viewModel::setLedgerMethodFilter,
                 onBeanFilterChange = viewModel::setLedgerBeanFilter,
+                onProcessFilterChange = viewModel::setLedgerProcessFilter,
+                onLocationFilterChange = viewModel::setLedgerLocationFilter,
+                onClearAllFilters = viewModel::clearAllLedgerFilters,
                 onToggleFavorite = viewModel::toggleBrewFavorite,
                 onToggleDialedIn = viewModel::toggleBrewDialedIn,
                 onRepeatBrew = { entry ->
@@ -895,6 +906,9 @@ fun BrewLedgerApp(
                 },
                 onSaveBean = viewModel::saveBean,
                 onDeleteBean = viewModel::deleteBean,
+                onAddBeanToShelf = viewModel::addBeanToShelf,
+                onRemoveBeanFromShelf = viewModel::removeBeanFromShelf,
+                onUpdateBeanRemainingGrams = viewModel::updateBeanRemainingGrams,
                 onSaveEquipment = viewModel::saveEquipment,
                 meticulousConfig = meticulousConfig,
                 meticulousLiveState = meticulousLiveState,

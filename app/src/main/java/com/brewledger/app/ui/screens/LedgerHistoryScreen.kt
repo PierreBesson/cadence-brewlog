@@ -1,5 +1,12 @@
 package com.brewledger.app.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,24 +33,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,17 +68,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.brewledger.app.data.BrewEntryEntity
+import com.brewledger.app.data.BrewLocationType
 import com.brewledger.app.data.BrewMath
 import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.CoffeeBeanEntity
@@ -78,27 +91,30 @@ import com.brewledger.app.data.ExtractionLevel
 import com.brewledger.app.data.MilkType
 import com.brewledger.app.data.PressureProfile
 import com.brewledger.app.data.ShotStyle
+import com.brewledger.app.data.ShotTelemetryEntity
 import com.brewledger.app.data.TasteDiagnosis
 import com.brewledger.app.ui.LedgerFilter
 import com.brewledger.app.ui.LedgerMethodFilter
 import com.brewledger.app.ui.LedgerUiState
+import com.brewledger.app.ui.components.CoffeeShopLogoIcon
+import com.brewledger.app.ui.components.HomeLogoIcon
+import com.brewledger.app.ui.components.MeticulousLogoIcon
 import com.brewledger.app.ui.components.PortafilterIcon
+import com.brewledger.app.ui.components.ProcessTagIcon
+import com.brewledger.app.ui.components.ShotGraphCard
+import com.brewledger.app.ui.i18n.BeanLocalizer
 import com.brewledger.app.ui.i18n.LocalStrings
 import com.brewledger.app.ui.i18n.extractionShortLabel
 import com.brewledger.app.ui.i18n.ledgerMethodLabel
+import com.brewledger.app.ui.i18n.locationTypeLabel
 import com.brewledger.app.ui.theme.DialedInGreen
 import com.brewledger.app.ui.theme.GoldStarColor
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.brewledger.app.data.ShotTelemetryEntity
-import com.brewledger.app.ui.components.ShotGraphCard
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
@@ -114,6 +130,9 @@ fun LedgerHistoryScreen(
     onFilterChange: (LedgerFilter) -> Unit,
     onMethodFilterChange: (LedgerMethodFilter) -> Unit,
     onBeanFilterChange: (Long?) -> Unit,
+    onProcessFilterChange: (String?) -> Unit = {},
+    onLocationFilterChange: (BrewLocationType?) -> Unit = {},
+    onClearAllFilters: () -> Unit = {},
     onToggleFavorite: (BrewEntryEntity) -> Unit,
     onToggleDialedIn: (BrewEntryEntity) -> Unit,
     onRepeatBrew: (BrewEntryEntity) -> Unit,
@@ -125,11 +144,47 @@ fun LedgerHistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     var inspectedBrew by remember { mutableStateOf<BrewEntryEntity?>(null) }
     var collapsedDays by remember { mutableStateOf(setOf<LocalDate>()) }
 
+    var methodMenuOpen by remember { mutableStateOf(false) }
+    var beansMenuOpen by remember { mutableStateOf(false) }
+    var locationMenuOpen by remember { mutableStateOf(false) }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                onSearchChange(spoken)
+            }
+        }
+    }
+
     val dialedInCount = allBrews.count { it.isDialedIn }
     val favoriteCount = allBrews.count { it.isFavorite }
+
+    val loggedBeanIds = remember(allBrews) {
+        allBrews.mapNotNull { it.coffeeBeanId }.toSet()
+    }
+    val loggedBeans = remember(beans, loggedBeanIds) {
+        beans.filter { it.id in loggedBeanIds }
+    }
+    val availableProcesses = remember(beans, strings.language) {
+        val present = beans.map { BeanLocalizer.localize(it, strings.language).processCategory }.toSet()
+        listOf("washed", "natural", "hybrid", "honey").filter { it in present }
+    }
+
+    val hasAnyFilter = uiState.methodFilter != LedgerMethodFilter.ALL ||
+        uiState.filter != LedgerFilter.ALL ||
+        uiState.selectedBeanFilterId != null ||
+        uiState.selectedProcessFilter != null ||
+        uiState.locationFilter != null
 
     val previousShotById = remember(allBrews) {
         val map = mutableMapOf<Long, BrewEntryEntity>()
@@ -169,6 +224,7 @@ fun LedgerHistoryScreen(
             }
         }
 
+        // Search bar (no "Search"/"Rechercher" word + speech-to-text mic button)
         item {
             OutlinedTextField(
                 value = uiState.searchQuery,
@@ -176,9 +232,38 @@ fun LedgerHistoryScreen(
                 placeholder = { Text(strings.searchPlaceholder) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = null)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = strings.clearFiltersCta)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                    )
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, strings.speakSearchContentDesc)
+                                }
+                                try {
+                                    voiceSearchLauncher.launch(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        context,
+                                        "Speech recognition not available on this device",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = strings.speakSearchContentDesc,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
                         }
                     }
                 },
@@ -188,108 +273,273 @@ fun LedgerHistoryScreen(
             )
         }
 
-        // Method & Status Filters
+        // Compact Single-Row Folded Filter Selectors: Method, Beans (Process / Bean), Dialed In, Location
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LedgerMethodFilter.entries.forEach { method ->
-                        FilterChip(
-                            selected = uiState.methodFilter == method,
-                            onClick = { onMethodFilterChange(method) },
-                            label = { Text(strings.ledgerMethodLabel(method)) }
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 1. Method Dropdown Selector
+                Box {
+                    val isMethodActive = uiState.methodFilter != LedgerMethodFilter.ALL
                     FilterChip(
-                        selected = uiState.filter == LedgerFilter.ALL,
-                        onClick = { onFilterChange(LedgerFilter.ALL) },
-                        label = { Text(strings.filterAllBrews) }
-                    )
-                    FilterChip(
-                        selected = uiState.filter == LedgerFilter.DIALED_IN,
-                        onClick = { onFilterChange(LedgerFilter.DIALED_IN) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = DialedInGreen,
-                                modifier = Modifier.size(16.dp)
+                        selected = isMethodActive,
+                        onClick = { methodMenuOpen = true },
+                        label = {
+                            Text(
+                                text = if (isMethodActive) {
+                                    strings.ledgerMethodLabel(uiState.methodFilter)
+                                } else {
+                                    strings.filterMethodLabel
+                                },
+                                maxLines = 1
                             )
                         },
-                        label = { Text(strings.dialedInMetric) }
-                    )
-                    FilterChip(
-                        selected = uiState.filter == LedgerFilter.FAVORITES,
-                        onClick = { onFilterChange(LedgerFilter.FAVORITES) },
-                        leadingIcon = {
+                        trailingIcon = {
                             Icon(
-                                Icons.Filled.Star,
+                                imageVector = Icons.Filled.ExpandMore,
                                 contentDescription = null,
-                                tint = GoldStarColor,
                                 modifier = Modifier.size(16.dp)
                             )
-                        },
-                        label = { Text(strings.favoritesMetric) }
+                        }
                     )
-                    if (meticulousEnabled) {
-                        FilterChip(
-                            selected = false,
-                            onClick = onOpenMeticulousImport,
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.CloudDownload,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Import") }
-                        )
-                    }
-                }
-
-                if (beans.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    DropdownMenu(
+                        expanded = methodMenuOpen,
+                        onDismissRequest = { methodMenuOpen = false }
                     ) {
-                        FilterChip(
-                            selected = uiState.selectedBeanFilterId == null,
-                            onClick = { onBeanFilterChange(null) },
-                            label = { Text(strings.filterAllBeans) }
-                        )
-                        beans.forEach { bean ->
-                            FilterChip(
-                                selected = uiState.selectedBeanFilterId == bean.id,
-                                onClick = {
-                                    onBeanFilterChange(
-                                        if (uiState.selectedBeanFilterId == bean.id) null else bean.id
+                        LedgerMethodFilter.entries.forEach { method ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = strings.ledgerMethodLabel(method),
+                                        fontWeight = if (uiState.methodFilter == method) FontWeight.Bold else FontWeight.Normal
                                     )
                                 },
-                                label = {
-                                    Text(
-                                        com.brewledger.app.ui.i18n.BeanLocalizer.localizeCoffeeName(bean.name, strings.language),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                onClick = {
+                                    onMethodFilterChange(method)
+                                    methodMenuOpen = false
                                 }
                             )
                         }
                     }
+                }
+
+                // 2. Beans / Process Dropdown Selector (Washed, Natural, Hybrid, Honey + Logged Beans)
+                Box {
+                    val selectedBeanObj = uiState.selectedBeanFilterId?.let { id -> beans.firstOrNull { it.id == id } }
+                    val isBeansActive = uiState.selectedProcessFilter != null || selectedBeanObj != null
+                    val beansLabel = when {
+                        uiState.selectedProcessFilter != null ->
+                            BeanLocalizer.processCategoryLabel(uiState.selectedProcessFilter, strings.language)
+                        selectedBeanObj != null ->
+                            BeanLocalizer.localizeCoffeeName(selectedBeanObj.name, strings.language)
+                        else -> strings.filterBeansLabel
+                    }
+                    FilterChip(
+                        selected = isBeansActive,
+                        onClick = { beansMenuOpen = true },
+                        leadingIcon = uiState.selectedProcessFilter?.let { proc ->
+                            { ProcessTagIcon(proc, size = 14.dp) }
+                        },
+                        label = {
+                            Text(
+                                text = beansLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = beansMenuOpen,
+                        onDismissRequest = { beansMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = strings.filterAllBeans,
+                                    fontWeight = if (!isBeansActive) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                onProcessFilterChange(null)
+                                onBeanFilterChange(null)
+                                beansMenuOpen = false
+                            }
+                        )
+                        if (availableProcesses.isNotEmpty()) {
+                            HorizontalDivider()
+                            availableProcesses.forEach { proc ->
+                                val procLabel = BeanLocalizer.processCategoryLabel(proc, strings.language)
+                                if (procLabel.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { ProcessTagIcon(proc, size = 16.dp) },
+                                        text = {
+                                            Text(
+                                                text = procLabel,
+                                                fontWeight = if (uiState.selectedProcessFilter == proc) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            onProcessFilterChange(proc)
+                                            beansMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (loggedBeans.isNotEmpty()) {
+                            HorizontalDivider()
+                            loggedBeans.forEach { bean ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = BeanLocalizer.localizeCoffeeName(bean.name, strings.language),
+                                            fontWeight = if (uiState.selectedBeanFilterId == bean.id) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    onClick = {
+                                        onBeanFilterChange(bean.id)
+                                        beansMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Dialed In 1-Tap Toggle Chip
+                FilterChip(
+                    selected = uiState.filter == LedgerFilter.DIALED_IN,
+                    onClick = {
+                        onFilterChange(
+                            if (uiState.filter == LedgerFilter.DIALED_IN) LedgerFilter.ALL else LedgerFilter.DIALED_IN
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = if (uiState.filter == LedgerFilter.DIALED_IN) DialedInGreen
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = DialedInGreen.copy(alpha = 0.16f)
+                    ),
+                    label = { Text(strings.dialedInLabel, maxLines = 1) }
+                )
+
+                // 4. Location Dropdown Selector (Home / Coffee Shop / Meticulous)
+                Box {
+                    val activeLoc = uiState.locationFilter
+                    FilterChip(
+                        selected = activeLoc != null,
+                        onClick = { locationMenuOpen = true },
+                        leadingIcon = activeLoc?.let { loc ->
+                            {
+                                Icon(
+                                    imageVector = locationIconFor(loc),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = activeLoc?.let { strings.locationTypeLabel(it) } ?: strings.filterLocationLabel,
+                                maxLines = 1
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = locationMenuOpen,
+                        onDismissRequest = { locationMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = strings.filterAllMethods,
+                                    fontWeight = if (activeLoc == null) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                onLocationFilterChange(null)
+                                locationMenuOpen = false
+                            }
+                        )
+                        BrewLocationType.entries.forEach { loc ->
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = locationIconFor(loc),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = strings.locationTypeLabel(loc),
+                                        fontWeight = if (activeLoc == loc) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    onLocationFilterChange(loc)
+                                    locationMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (hasAnyFilter) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onClearAllFilters,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = strings.clearFiltersCta,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        label = { Text(strings.clearFiltersCta, maxLines = 1) }
+                    )
+                }
+
+                if (meticulousEnabled) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenMeticulousImport,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.CloudDownload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = { Text("Import", maxLines = 1) }
+                    )
                 }
             }
         }
@@ -713,6 +963,26 @@ private fun BrewLedgerCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val locType = BrewLocationType.fromNameOrDefault(brew.locationType)
+                val locLabel = when (locType) {
+                    BrewLocationType.COFFEE_SHOP -> brew.locationName.ifBlank { strings.locationCoffeeShop }
+                    BrewLocationType.METICULOUS -> strings.locationMeticulous
+                    BrewLocationType.HOME -> strings.locationHome
+                }
+                SmallIconBadge(
+                    icon = locationIconFor(locType),
+                    text = locLabel,
+                    containerColor = when (locType) {
+                        BrewLocationType.COFFEE_SHOP -> MaterialTheme.colorScheme.tertiaryContainer
+                        BrewLocationType.METICULOUS -> MaterialTheme.colorScheme.secondaryContainer
+                        BrewLocationType.HOME -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = when (locType) {
+                        BrewLocationType.COFFEE_SHOP -> MaterialTheme.colorScheme.onTertiaryContainer
+                        BrewLocationType.METICULOUS -> MaterialTheme.colorScheme.onSecondaryContainer
+                        BrewLocationType.HOME -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
                 SmallBadge(
                     text = BrewMath.formatRatio(brew.doseGrams, brew.yieldGrams),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -840,6 +1110,46 @@ private fun SmallBadge(
     }
 }
 
+@Composable
+private fun SmallIconBadge(
+    icon: ImageVector,
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun locationIconFor(type: BrewLocationType): ImageVector = when (type) {
+    BrewLocationType.HOME -> HomeLogoIcon
+    BrewLocationType.COFFEE_SHOP -> CoffeeShopLogoIcon
+    BrewLocationType.METICULOUS -> MeticulousLogoIcon
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BrewDetailSheet(
@@ -856,6 +1166,10 @@ private fun BrewDetailSheet(
     var editedCoffeeName by remember(brew.id, brew.coffeeNameSnapshot) { mutableStateOf(brew.coffeeNameSnapshot) }
     var editedBeanId by remember(brew.id, brew.coffeeBeanId) { mutableStateOf(brew.coffeeBeanId) }
     var editedRoaster by remember(brew.id, brew.roasterSnapshot) { mutableStateOf(brew.roasterSnapshot) }
+    var editedLocationType by remember(brew.id, brew.locationType) {
+        mutableStateOf(BrewLocationType.fromNameOrDefault(brew.locationType))
+    }
+    var editedLocationName by remember(brew.id, brew.locationName) { mutableStateOf(brew.locationName) }
     var editedNotes by remember(brew.id, brew.tastingNotes) { mutableStateOf(brew.tastingNotes) }
     var editedCooledNotes by remember(brew.id, brew.cooledNotes) { mutableStateOf(brew.cooledNotes) }
     val extraction = ExtractionLevel.fromNameOrDefault(brew.extractionLevel)
@@ -1145,6 +1459,61 @@ private fun BrewDetailSheet(
                 }
             }
 
+            // Location Editor (Home / Coffee Shop / Meticulous)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.locationLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BrewLocationType.entries.forEach { loc ->
+                        FilterChip(
+                            selected = editedLocationType == loc,
+                            onClick = { editedLocationType = loc },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = locationIconFor(loc),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = strings.locationTypeLabel(loc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (editedLocationType == BrewLocationType.COFFEE_SHOP) {
+                    OutlinedTextField(
+                        value = editedLocationName,
+                        onValueChange = { editedLocationName = it },
+                        label = { Text(strings.coffeeShopNameLabel) },
+                        placeholder = { Text(strings.coffeeShopNamePlaceholder) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = CoffeeShopLogoIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = editedNotes,
                 onValueChange = { editedNotes = it },
@@ -1175,6 +1544,12 @@ private fun BrewDetailSheet(
                                 coffeeBeanId = editedBeanId,
                                 coffeeNameSnapshot = cleanedName,
                                 roasterSnapshot = editedRoaster,
+                                locationType = editedLocationType.name,
+                                locationName = if (editedLocationType == BrewLocationType.COFFEE_SHOP) {
+                                    editedLocationName.trim()
+                                } else {
+                                    ""
+                                },
                                 tastingNotes = editedNotes.trim(),
                                 cooledNotes = editedCooledNotes.trim()
                             )

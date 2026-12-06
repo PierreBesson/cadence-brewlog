@@ -120,8 +120,10 @@ import com.brewledger.app.alerts.BrewAlertEngine
 import com.brewledger.app.alerts.BrewTimerAlertTracker
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.animation.animateContentSize
 import com.brewledger.app.data.BeanStorageState
 import com.brewledger.app.data.BrewAdvisor
+import com.brewledger.app.data.BrewLocationType
 import com.brewledger.app.data.BrewMath
 import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.CoffeeBeanEntity
@@ -145,10 +147,14 @@ import com.brewledger.app.ui.ActiveBrewState
 import com.brewledger.app.ui.BrewStep
 import com.brewledger.app.ui.TimerPhase
 import com.brewledger.app.ui.components.CoffeeBeansIcon
+import com.brewledger.app.ui.components.CoffeeShopLogoIcon
+import com.brewledger.app.ui.components.HomeLogoIcon
+import com.brewledger.app.ui.components.MeticulousLogoIcon
 import com.brewledger.app.ui.i18n.LocalStrings
 import com.brewledger.app.ui.i18n.drinkTypeLabel
 import com.brewledger.app.ui.i18n.extractionLabel
 import com.brewledger.app.ui.i18n.extractionShortLabel
+import com.brewledger.app.ui.i18n.locationTypeLabel
 import com.brewledger.app.ui.i18n.milkTypeLabel
 import com.brewledger.app.ui.theme.DialedInGreen
 import androidx.compose.material.icons.filled.CloudDownload
@@ -230,10 +236,14 @@ fun BrewTrackerScreen(
     onApplyMeasuredWeightToDose: () -> Unit = {},
     onToggleFilterAutoStart: () -> Unit = {},
     onPourScheduleChanged: (List<PourStep>) -> Unit = {},
+    recentCoffeeShops: List<String> = emptyList(),
+    onSelectLocationType: (BrewLocationType) -> Unit = {},
+    onUpdateLocationName: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
+    val shelfBeans = remember(beans) { beans.filter { it.isOnShelf } }
     val selectedBean = beans.firstOrNull { it.id == state.selectedBeanId }
     val isFilter = state.brewMode == BrewMode.FILTER
     var beanMenuExpanded by remember { mutableStateOf(false) }
@@ -352,6 +362,9 @@ fun BrewTrackerScreen(
                     val subtitleParts = buildList {
                         localizedSelected?.roaster?.takeIf { it.isNotBlank() }?.let { add(it) }
                         if (selectedBean != null) {
+                            selectedBean.remainingGrams?.let { rem ->
+                                add("${BrewMath.formatGrams(rem)} ${strings.leftSuffix}")
+                            }
                             val storage = BeanStorageState.fromNameOrDefault(selectedBean.storageState)
                             val days = BrewMath.effectiveDaysOffRoast(
                                 selectedBean.roastDateEpochMillis,
@@ -394,6 +407,15 @@ fun BrewTrackerScreen(
             }
         }
 
+        // Brew Location Selector (Home by default, Coffee Shop + location name, Meticulous auto when from M)
+        BrewLocationSelectorCard(
+            locationType = state.locationType,
+            locationName = state.locationName,
+            recentCoffeeShops = recentCoffeeShops,
+            onSelectLocationType = onSelectLocationType,
+            onUpdateLocationName = onUpdateLocationName
+        )
+
         if (beanMenuExpanded) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -424,85 +446,122 @@ fun BrewTrackerScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = strings.selectCoffee,
+                                text = strings.shelfTabLabel,
                                 style = MaterialTheme.typography.titleLarge
                             )
                         }
                         Text(
-                            text = "${beans.size}",
+                            text = "${shelfBeans.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    beans.forEachIndexed { index, bean ->
-                        val isSelected = bean.id == state.selectedBeanId
-                        val localizedItem = com.brewledger.app.ui.i18n.BeanLocalizer.localize(bean, strings.language)
-                        val storage = BeanStorageState.fromNameOrDefault(bean.storageState)
-                        val days = BrewMath.effectiveDaysOffRoast(
-                            bean.roastDateEpochMillis,
-                            bean.frozenDateEpochMillis,
-                            storage
-                        )
-                        Row(
+                    if (shelfBeans.isEmpty()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-                                    else Color.Transparent
-                                )
-                                .clickable {
-                                    beanMenuExpanded = false
-                                    onSelectBean(bean)
-                                }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = localizedItem.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                val meta = buildList {
-                                    if (localizedItem.roaster.isNotBlank()) add(localizedItem.roaster)
-                                    if (localizedItem.origin.isNotBlank()) add(localizedItem.origin)
-                                    if (days != null) {
-                                        add(
-                                            com.brewledger.app.ui.i18n.BeanLocalizer.roastAgeLabel(
-                                                days,
-                                                storage,
-                                                strings.language
+                            Text(
+                                text = strings.emptyShelfTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = strings.emptyShelfBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        shelfBeans.forEachIndexed { index, bean ->
+                            val isSelected = bean.id == state.selectedBeanId
+                            val localizedItem = com.brewledger.app.ui.i18n.BeanLocalizer.localize(bean, strings.language)
+                            val storage = BeanStorageState.fromNameOrDefault(bean.storageState)
+                            val days = BrewMath.effectiveDaysOffRoast(
+                                bean.roastDateEpochMillis,
+                                bean.frozenDateEpochMillis,
+                                storage
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        beanMenuExpanded = false
+                                        onSelectBean(bean)
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = localizedItem.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    val meta = buildList {
+                                        if (localizedItem.roaster.isNotBlank()) add(localizedItem.roaster)
+                                        if (localizedItem.origin.isNotBlank()) add(localizedItem.origin)
+                                        if (days != null) {
+                                            add(
+                                                com.brewledger.app.ui.i18n.BeanLocalizer.roastAgeLabel(
+                                                    days,
+                                                    storage,
+                                                    strings.language
+                                                )
                                             )
+                                        }
+                                    }.joinToString(" • ")
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }.joinToString(" • ")
-                                if (meta.isNotBlank()) {
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                }
+                                bean.remainingGrams?.let { rem ->
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (rem <= 40.0) ExtractionUnderColor.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = BrewMath.formatGrams(rem),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (rem <= 40.0) ExtractionUnderColor
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
-                            if (isSelected) {
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(20.dp)
+                            if (index < shelfBeans.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant
                                 )
                             }
-                        }
-                        if (index < beans.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
                         }
                     }
 
@@ -525,7 +584,7 @@ fun BrewTrackerScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Add or Manage Beans",
+                            text = strings.manageShelfCta,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.secondary,
                             fontWeight = FontWeight.SemiBold
@@ -601,22 +660,6 @@ fun BrewTrackerScreen(
 
         if (isFilter) {
             // === FILTER MODE (Pour-Over Timer & Schedule) ===
-            if (meticulousConfig.isEnabled) {
-                MeticulousLiveStrip(
-                    config = meticulousConfig,
-                    liveState = meticulousLiveState,
-                    isFilterMode = true,
-                    isTimerRunning = state.isTimerRunning,
-                    filterAutoStartArmed = filterAutoStartArmed,
-                    isLoading = isLoadingMeticulous,
-                    onPullLast = onPullLastPourOver,
-                    onOpenImport = onOpenMeticulousImport,
-                    onTareScale = onTareMeticulousScale,
-                    onApplyWeightToDose = onApplyMeasuredWeightToDose,
-                    onToggleAutoStart = onToggleFilterAutoStart
-                )
-            }
-
             FilterPourTimerHeroCard(
                 state = state,
                 schedule = resolvedPourSchedule,
@@ -661,22 +704,6 @@ fun BrewTrackerScreen(
                 },
                 onReorder = onReorderShotProfiles
             )
-
-            if (meticulousConfig.isEnabled) {
-                MeticulousLiveStrip(
-                    config = meticulousConfig,
-                    liveState = meticulousLiveState,
-                    isFilterMode = false,
-                    isTimerRunning = state.isTimerRunning,
-                    filterAutoStartArmed = false,
-                    isLoading = isLoadingMeticulous,
-                    onPullLast = onPullLastMeticulousShot,
-                    onOpenImport = onOpenMeticulousImport,
-                    onTareScale = onTareMeticulousScale,
-                    onApplyWeightToDose = onApplyMeasuredWeightToDose,
-                    onToggleAutoStart = {}
-                )
-            }
 
             ShotTimerHeroCard(
                 state = state,
@@ -810,6 +837,22 @@ fun BrewTrackerScreen(
                     label = { Text(label, style = MaterialTheme.typography.labelMedium) }
                 )
             }
+        }
+
+        if (meticulousConfig.isEnabled) {
+            MeticulousLiveStrip(
+                config = meticulousConfig,
+                liveState = meticulousLiveState,
+                isFilterMode = isFilter,
+                isTimerRunning = state.isTimerRunning,
+                filterAutoStartArmed = if (isFilter) filterAutoStartArmed else false,
+                isLoading = isLoadingMeticulous,
+                onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
+                onOpenImport = onOpenMeticulousImport,
+                onTareScale = onTareMeticulousScale,
+                onApplyWeightToDose = onApplyMeasuredWeightToDose,
+                onToggleAutoStart = if (isFilter) onToggleFilterAutoStart else ({})
+            )
         }
 
         if (isFilter) {
@@ -1301,6 +1344,14 @@ fun BrewTrackerScreen(
             isDialedIn = state.isDialedIn,
             onToggleFavorite = onToggleFavorite,
             onToggleDialedIn = onToggleDialedIn
+        )
+
+        BrewLocationSelectorCard(
+            locationType = state.locationType,
+            locationName = state.locationName,
+            recentCoffeeShops = recentCoffeeShops,
+            onSelectLocationType = onSelectLocationType,
+            onUpdateLocationName = onUpdateLocationName
         )
 
         // Notes Input with Quick-Insert Temperature Tags + Speech-to-Text Mic
@@ -2933,84 +2984,128 @@ private fun MeticulousLiveStrip(
 ) {
     val isExtracting = liveState.status == MeticulousConnectionStatus.EXTRACTING
     val isConnected = liveState.status == MeticulousConnectionStatus.CONNECTED || isExtracting
-    val statusDotColor = when {
+    val targetStatusColor = when {
         isExtracting -> ExtractionUnderColor
         filterAutoStartArmed && isFilterMode -> ExtractionUnderColor
         isConnected -> DialedInGreen
         liveState.status == MeticulousConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.secondary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
-    val canApplyDose = isConnected && !isExtracting && !isTimerRunning &&
-        com.brewledger.app.meticulous.FilterScaleRecorder.isValidDoseWeight(liveState.weightGrams)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isExtracting) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+    val statusDotColor by animateColorAsState(targetValue = targetStatusColor, label = "metStatusColor")
+    val cardBgColor by animateColorAsState(
+        targetValue = if (isExtracting) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
+        label = "metCardBg"
+    )
+    val canApplyDose = isConnected && !isExtracting && !isTimerRunning &&
+        com.brewledger.app.meticulous.FilterScaleRecorder.isValidDoseWeight(liveState.weightGrams)
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBgColor),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isConnected) statusDotColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
-        )
+            color = if (isConnected) statusDotColor.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top status + primary action row
+            // Header row: Meticulous M badge + status + primary action + import
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            isExtracting -> "Meticulous • ${liveState.activeProfileName.ifBlank { "Pulling…" }}"
-                            isFilterMode && filterAutoStartArmed -> "Scale Armed • Pour >1.5g to start"
-                            isConnected -> liveState.machineName.ifBlank { config.machineName.ifBlank { "Meticulous Connected" } }
-                            config.baseUrl.isBlank() -> "Meticulous • Set Wi-Fi IP in Beans & Gear"
-                            else -> "${config.machineName.ifBlank { "Meticulous" }} • Offline"
+                Box(modifier = Modifier.size(36.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (isConnected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = MeticulousLogoIcon,
+                                contentDescription = "Meticulous",
+                                tint = if (isConnected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = liveState.machineName.ifBlank { config.machineName.ifBlank { "Meticulous" } },
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isExtracting) {
-                        Text(
-                            text = String.format(
+                    Text(
+                        text = when {
+                            isExtracting -> String.format(
                                 Locale.US,
                                 "%.1f bar • %.1f mL/s • %.1fg • %.0fs",
                                 liveState.pressureBar,
                                 liveState.flowMlPerSec,
                                 liveState.weightGrams,
                                 liveState.elapsedSeconds
-                            ),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
+                            )
+                            isFilterMode && filterAutoStartArmed -> "Scale armed • Pour >1.5g to start"
+                            isConnected -> if (isFilterMode) "Connected scale ready" else "Connected • Ready"
+                            config.baseUrl.isBlank() -> "Set Wi-Fi IP in Beans & Gear"
+                            else -> "Offline"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (isExtracting) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+
                 if (isFilterMode) {
                     FilterChip(
                         selected = filterAutoStartArmed,
                         onClick = onToggleAutoStart,
                         enabled = isConnected && !isTimerRunning,
+                        shape = RoundedCornerShape(12.dp),
                         label = {
                             Text(
-                                text = if (filterAutoStartArmed) "Armed" else "Auto-start",
-                                style = MaterialTheme.typography.labelSmall
+                                text = if (filterAutoStartArmed) "Armed" else "Auto",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     )
@@ -3018,8 +3113,8 @@ private fun MeticulousLiveStrip(
                     FilledTonalButton(
                         onClick = onPullLast,
                         enabled = !isLoading && config.baseUrl.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Sensors,
@@ -3034,55 +3129,195 @@ private fun MeticulousLiveStrip(
                         )
                     }
                 }
-                IconButton(
+
+                FilledTonalIconButton(
                     onClick = onOpenImport,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CloudDownload,
                         contentDescription = "Import Meticulous log",
                         tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
 
-            // Compact inline Scale row (live weight + Tare + guarded -> Dose) when connected & not extracting
-            if (isConnected && !isExtracting) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Smooth nested live scale panel when connected & not actively pulling espresso
+            AnimatedVisibility(visible = isConnected && !isExtracting) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1fg", liveState.weightGrams),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1fg", liveState.weightGrams),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isFilterMode && isTimerRunning) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f g/s", liveState.flowMlPerSec),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onTareScale,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Tare",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onApplyWeightToDose,
+                            enabled = canApplyDose,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "→ Dose",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrewLocationSelectorCard(
+    locationType: BrewLocationType,
+    locationName: String,
+    recentCoffeeShops: List<String>,
+    onSelectLocationType: (BrewLocationType) -> Unit,
+    onUpdateLocationName: (String) -> Unit
+) {
+    val strings = LocalStrings.current
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrewLocationType.entries.forEach { type ->
+                    val selected = locationType == type
+                    val icon = when (type) {
+                        BrewLocationType.HOME -> HomeLogoIcon
+                        BrewLocationType.COFFEE_SHOP -> CoffeeShopLogoIcon
+                        BrewLocationType.METICULOUS -> MeticulousLogoIcon
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectLocationType(type) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = strings.locationTypeLabel(type),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
                     )
-                    if (isFilterMode && isTimerRunning) {
-                        Text(
-                            text = String.format(Locale.US, "%.1f g/s", liveState.flowMlPerSec),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.secondary
-                        )
+                }
+            }
+
+            AnimatedVisibility(visible = locationType == BrewLocationType.COFFEE_SHOP) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = locationName,
+                        onValueChange = onUpdateLocationName,
+                        label = { Text(strings.coffeeShopNameLabel) },
+                        placeholder = { Text(strings.coffeeShopNamePlaceholder) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = CoffeeShopLogoIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = if (locationName.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { onUpdateLocationName("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val matchingShops = remember(recentCoffeeShops, locationName) {
+                        val q = locationName.trim().lowercase(Locale.ROOT)
+                        recentCoffeeShops.filter {
+                            it.isNotBlank() && !it.equals(locationName.trim(), ignoreCase = true) &&
+                                (q.isEmpty() || it.lowercase(Locale.ROOT).contains(q))
+                        }.take(5)
                     }
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(
-                        onClick = onTareScale,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("Tare", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    }
-                    FilledTonalButton(
-                        onClick = onApplyWeightToDose,
-                        enabled = canApplyDose,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("→ Dose", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    if (matchingShops.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            matchingShops.forEach { shop ->
+                                AssistChip(
+                                    onClick = { onUpdateLocationName(shop) },
+                                    label = { Text(shop, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
                     }
                 }
             }

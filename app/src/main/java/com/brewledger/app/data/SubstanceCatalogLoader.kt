@@ -45,6 +45,8 @@ object SubstanceCatalogLoader {
                     tastingNotes = item.optString("tastingNotes").trim(),
                     comments = item.optString("comments").trim(),
                     isSubstanceCatalog = true,
+                    isOnShelf = false,
+                    catalogSource = "Substance Café",
                     // Preserve boutique ordering when sorted by createdAt DESC
                     createdAt = now - (i * 1_000L)
                 )

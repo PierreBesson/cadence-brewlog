@@ -111,3 +111,122 @@ val CoffeeBeansIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/**
+ * Custom 24dp architectural house icon for Home brews.
+ */
+val HomeLogoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HomeLogo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Roof + body with clean doorway cutout
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 3.2f)
+            lineTo(2.5f, 11.2f)
+            arcTo(0.9f, 0.9f, 0f, isMoreThanHalf = false, isPositiveArc = false, 3.1f, 12.8f)
+            horizontalLineTo(5f)
+            verticalLineTo(19.6f)
+            arcTo(1.4f, 1.4f, 0f, isMoreThanHalf = false, isPositiveArc = false, 6.4f, 21f)
+            horizontalLineTo(10f)
+            verticalLineTo(15.2f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 11.2f, 14f)
+            horizontalLineTo(12.8f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 14f, 15.2f)
+            verticalLineTo(21f)
+            horizontalLineTo(17.6f)
+            arcTo(1.4f, 1.4f, 0f, isMoreThanHalf = false, isPositiveArc = false, 19f, 19.6f)
+            verticalLineTo(12.8f)
+            horizontalLineTo(20.9f)
+            arcTo(0.9f, 0.9f, 0f, isMoreThanHalf = false, isPositiveArc = false, 21.5f, 11.2f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Custom 24dp coffee shop storefront icon (awning + cafe facade).
+ */
+val CoffeeShopLogoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CoffeeShopLogo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Top awning bar
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4f, 4f)
+            horizontalLineTo(20f)
+            lineTo(21.5f, 9.2f)
+            arcTo(2.3f, 2.3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 19.3f, 12f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 17f, 10.4f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 14.6f, 12f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 12f, 10.4f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 9.4f, 12f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 7f, 10.4f)
+            arcTo(2.4f, 2.4f, 0f, isMoreThanHalf = false, isPositiveArc = true, 4.7f, 12f)
+            arcTo(2.3f, 2.3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 2.5f, 9.2f)
+            close()
+        }
+        // Storefront walls with window & door
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4.5f, 13.4f)
+            horizontalLineTo(19.5f)
+            verticalLineTo(19.5f)
+            horizontalLineTo(21f)
+            verticalLineTo(21f)
+            horizontalLineTo(3f)
+            verticalLineTo(19.5f)
+            horizontalLineTo(4.5f)
+            close()
+            // Window cutout (counter-clockwise)
+            moveTo(6.5f, 15f)
+            verticalLineTo(18f)
+            horizontalLineTo(11.5f)
+            verticalLineTo(15f)
+            close()
+            // Door cutout
+            moveTo(14f, 15f)
+            verticalLineTo(19.5f)
+            horizontalLineTo(17.5f)
+            verticalLineTo(15f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Custom 24dp geometric Meticulous "M" monogram logo.
+ */
+val MeticulousLogoIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MeticulousLogo",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Bold architectural geometric "M" monogram
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 19.5f)
+            verticalLineTo(4.5f)
+            horizontalLineTo(6.4f)
+            lineTo(12f, 13.4f)
+            lineTo(17.6f, 4.5f)
+            horizontalLineTo(21f)
+            verticalLineTo(19.5f)
+            horizontalLineTo(17.8f)
+            verticalLineTo(10.1f)
+            lineTo(13.1f, 17.5f)
+            horizontalLineTo(10.9f)
+            lineTo(6.2f, 10.1f)
+            verticalLineTo(19.5f)
+            close()
+        }
+    }.build()
+}
