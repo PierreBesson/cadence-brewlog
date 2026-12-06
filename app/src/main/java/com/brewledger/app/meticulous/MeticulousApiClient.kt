@@ -133,6 +133,37 @@ class MeticulousApiClient(
         }
     }
 
+    suspend fun tareScale(baseUrl: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        executeGet("$validBase/api/v1/action/tare") { Unit }
+    }
+
+    suspend fun getLastPourOver(baseUrl: String): Result<MeticulousPourOverEntry?> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        executeGet("$validBase/api/v1/history/pour-over/last") { body ->
+            val trimmed = body.trim()
+            if (trimmed.isEmpty() || trimmed == "null") null
+            else json.decodeFromString(MeticulousPourOverEntry.serializer(), trimmed)
+        }
+    }
+
+    suspend fun listPourOverHistory(
+        baseUrl: String,
+        maxResults: Int = 20
+    ): Result<List<MeticulousPourOverEntry>> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        executeGet("$validBase/api/v1/history/pour-over?max_results=$maxResults") { body ->
+            val trimmed = body.trim()
+            if (trimmed.isEmpty() || trimmed == "null") {
+                emptyList()
+            } else if (trimmed.startsWith("[")) {
+                json.decodeFromString(ListSerializer(MeticulousPourOverEntry.serializer()), trimmed)
+            } else {
+                json.decodeFromString(MeticulousPourOverResponse.serializer(), trimmed).history
+            }
+        }
+    }
+
     private fun <T> executeGet(url: String, parser: (String) -> T): Result<T> {
         val request = Request.Builder()
             .url(url)

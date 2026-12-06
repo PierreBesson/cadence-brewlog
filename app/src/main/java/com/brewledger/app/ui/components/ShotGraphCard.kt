@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -50,8 +49,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.brewledger.app.data.BrewMath
 import com.brewledger.app.data.ShotTelemetryEntity
 import com.brewledger.app.meticulous.MeticulousShotMapper
+import com.brewledger.app.meticulous.PourMarker
 import com.brewledger.app.meticulous.ShotTelemetryPoint
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -66,23 +67,29 @@ fun ShotGraphCard(
     telemetry: ShotTelemetryEntity,
     modifier: Modifier = Modifier,
     title: String = "Meticulous Shot Graph",
+    isFilterBrew: Boolean? = null,
     onDismiss: (() -> Unit)? = null
 ) {
     val samples = remember(telemetry.samplesJson) {
         MeticulousShotMapper.decodeSamples(telemetry.samplesJson)
     }
-    val stages = remember(telemetry.profileJson) {
-        MeticulousShotMapper.parseProfileStages(telemetry.profileJson)
+    val filterMeta = remember(telemetry.profileJson) {
+        MeticulousShotMapper.decodeFilterTelemetryMeta(telemetry.profileJson)
     }
+    val isFilter = isFilterBrew ?: MeticulousShotMapper.isFilterTelemetry(telemetry)
+    val stages = remember(telemetry.profileJson, isFilter) {
+        if (isFilter) emptyList() else MeticulousShotMapper.parseProfileStages(telemetry.profileJson)
+    }
+    val pourMarkers = remember(filterMeta) { filterMeta?.pourMarkers.orEmpty() }
 
-    var showPressure by remember { mutableStateOf(true) }
+    var showPressure by remember(isFilter) { mutableStateOf(!isFilter) }
     var showFlow by remember { mutableStateOf(true) }
     var showWeight by remember { mutableStateOf(true) }
     var showTemp by remember { mutableStateOf(false) }
     var scrubbedIndex by remember(telemetry.samplesJson) { mutableStateOf<Int?>(null) }
     var stagesExpanded by remember { mutableStateOf(false) }
 
-    val hasTemp = remember(samples) { samples.any { it.temp != null } }
+    val hasTemp = remember(samples, isFilter) { !isFilter && samples.any { it.temp != null } }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -117,18 +124,36 @@ fun ShotGraphCard(
                     )
                     Column {
                         Text(
-                            text = telemetry.profileName.ifBlank { title },
+                            text = telemetry.profileName.ifBlank {
+                                if (isFilter) "Pour-Over Curve" else title
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val sub = buildList {
-                            telemetry.profileAuthor.takeIf { it.isNotBlank() }?.let { add("by $it") }
-                            telemetry.peakPressureBar?.let { add(String.format(Locale.US, "Peak %.1f bar", it)) }
-                            telemetry.peakFlowMlPerSec?.let { add(String.format(Locale.US, "%.1f mL/s", it)) }
-                            telemetry.avgTemperatureC?.let { add(String.format(Locale.US, "%.1f°C", it)) }
-                        }.joinToString(" • ")
+                        val sub = if (isFilter) {
+                            val finalW = samples.maxOfOrNull { it.w } ?: telemetry.profileFinalWeightG
+                            val totalSec = samples.lastOrNull()?.t
+                            val avgFlow = if (finalW != null && totalSec != null && totalSec > 1.0) {
+                                finalW / totalSec
+                            } else {
+                                null
+                            }
+                            buildList {
+                                finalW?.let { add(BrewMath.formatGrams(it)) }
+                                totalSec?.takeIf { it > 0.0 }?.let { add(BrewMath.formatMinSec(it)) }
+                                telemetry.peakFlowMlPerSec?.let { add(String.format(Locale.US, "Peak %.1f g/s", it)) }
+                                avgFlow?.let { add(String.format(Locale.US, "Avg %.1f g/s", it)) }
+                            }.joinToString(" • ")
+                        } else {
+                            buildList {
+                                telemetry.profileAuthor.takeIf { it.isNotBlank() }?.let { add("by $it") }
+                                telemetry.peakPressureBar?.let { add(String.format(Locale.US, "Peak %.1f bar", it)) }
+                                telemetry.peakFlowMlPerSec?.let { add(String.format(Locale.US, "%.1f mL/s", it)) }
+                                telemetry.avgTemperatureC?.let { add(String.format(Locale.US, "%.1f°C", it)) }
+                            }.joinToString(" • ")
+                        }
                         if (sub.isNotBlank()) {
                             Text(
                                 text = sub,
@@ -168,7 +193,10 @@ fun ShotGraphCard(
                         ) {
                             Text(
                                 text = buildString {
-                                    append(String.format(Locale.US, "%.1fs", activePoint.t))
+                                    append(
+                                        if (isFilter) BrewMath.formatMinSec(activePoint.t)
+                                        else String.format(Locale.US, "%.1fs", activePoint.t)
+                                    )
                                     activePoint.s?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -178,11 +206,15 @@ fun ShotGraphCard(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = buildString {
-                                    append(String.format(Locale.US, "%.1f bar", activePoint.p))
-                                    append(String.format(Locale.US, "  %.1f mL/s", activePoint.f))
-                                    append(String.format(Locale.US, "  %.1fg", activePoint.w))
-                                    activePoint.temp?.let { append(String.format(Locale.US, "  %.1f°C", it)) }
+                                text = if (isFilter) {
+                                    String.format(Locale.US, "%.1fg  •  %.1f g/s", activePoint.w, activePoint.f)
+                                } else {
+                                    buildString {
+                                        append(String.format(Locale.US, "%.1f bar", activePoint.p))
+                                        append(String.format(Locale.US, "  %.1f mL/s", activePoint.f))
+                                        append(String.format(Locale.US, "  %.1fg", activePoint.w))
+                                        activePoint.temp?.let { append(String.format(Locale.US, "  %.1f°C", it)) }
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -193,18 +225,49 @@ fun ShotGraphCard(
 
                 // Multi-series Canvas
                 val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                val markerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                 val cursorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 ShotGraphCanvas(
                     samples = samples,
-                    showPressure = showPressure,
+                    pourMarkers = if (isFilter) pourMarkers else emptyList(),
+                    showPressure = !isFilter && showPressure,
                     showFlow = showFlow,
                     showWeight = showWeight,
-                    showTemp = showTemp && hasTemp,
+                    showTemp = !isFilter && showTemp && hasTemp,
                     scrubbedIndex = scrubbedIndex,
                     gridColor = gridColor,
+                    markerColor = markerColor,
                     cursorColor = cursorColor,
                     onScrub = { idx -> scrubbedIndex = idx }
                 )
+
+                // Pour Marker Chips for Filter
+                if (isFilter && pourMarkers.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        pourMarkers.take(6).forEach { marker ->
+                            val label = buildString {
+                                append(marker.label)
+                                append(" ")
+                                append(BrewMath.formatMinSec(marker.timeSec))
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Legend toggles
                 Row(
@@ -212,22 +275,28 @@ fun ShotGraphCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SeriesToggleChip("Pressure", PressureColor, showPressure) { showPressure = !showPressure }
-                    SeriesToggleChip("Flow", FlowColor, showFlow) { showFlow = !showFlow }
-                    SeriesToggleChip("Weight", WeightColor, showWeight) { showWeight = !showWeight }
+                    if (!isFilter) {
+                        SeriesToggleChip("Pressure", PressureColor, showPressure) { showPressure = !showPressure }
+                    }
+                    SeriesToggleChip(if (isFilter) "Flow (g/s)" else "Flow", FlowColor, showFlow) {
+                        showFlow = !showFlow
+                    }
+                    SeriesToggleChip(if (isFilter) "Water (g)" else "Weight", WeightColor, showWeight) {
+                        showWeight = !showWeight
+                    }
                     if (hasTemp) {
                         SeriesToggleChip("Temp", TempColor, showTemp) { showTemp = !showTemp }
                     }
                 }
             } else {
                 Text(
-                    text = "No time-series points in this shot log.",
+                    text = "No time-series points in this brew log.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // Collapsible Profile Stages
+            // Collapsible Profile Stages (Espresso)
             if (stages.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
@@ -299,12 +368,14 @@ fun ShotGraphCard(
 @Composable
 private fun ShotGraphCanvas(
     samples: List<ShotTelemetryPoint>,
+    pourMarkers: List<PourMarker>,
     showPressure: Boolean,
     showFlow: Boolean,
     showWeight: Boolean,
     showTemp: Boolean,
     scrubbedIndex: Int?,
     gridColor: Color,
+    markerColor: Color,
     cursorColor: Color,
     onScrub: (Int?) -> Unit
 ) {
@@ -349,7 +420,30 @@ private fun ShotGraphCanvas(
             )
         }
 
-        fun drawSeries(color: Color, strokeWidthDp: Float, valueOf: (ShotTelemetryPoint) -> Double?, minVal: Double, maxVal: Double) {
+        // Subtle vertical dashed pour-step markers for Filter brews
+        if (pourMarkers.isNotEmpty()) {
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+            pourMarkers.forEach { marker ->
+                if (marker.timeSec > 0.0 && marker.timeSec < maxTime) {
+                    val x = ((marker.timeSec / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                    drawLine(
+                        color = markerColor,
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = dash
+                    )
+                }
+            }
+        }
+
+        fun drawSeries(
+            color: Color,
+            strokeWidthDp: Float,
+            valueOf: (ShotTelemetryPoint) -> Double?,
+            minVal: Double,
+            maxVal: Double
+        ) {
             val range = (maxVal - minVal).coerceAtLeast(0.001)
             val path = Path()
             var started = false
@@ -379,7 +473,7 @@ private fun ShotGraphCanvas(
         }
 
         if (showWeight) {
-            drawSeries(WeightColor, 2f, { it.w }, 0.0, maxWeight)
+            drawSeries(WeightColor, 2.4f, { it.w }, 0.0, maxWeight)
         }
         if (showTemp) {
             drawSeries(TempColor, 1.6f, { it.temp }, 75.0, 100.0)

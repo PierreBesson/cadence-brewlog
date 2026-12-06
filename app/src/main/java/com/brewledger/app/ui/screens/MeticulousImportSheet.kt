@@ -26,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brewledger.app.meticulous.MeticulousConfigState
 import com.brewledger.app.meticulous.MeticulousHistoryEntry
+import com.brewledger.app.meticulous.MeticulousPourOverEntry
 import com.brewledger.app.ui.theme.DialedInGreen
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,17 +60,22 @@ import java.util.Locale
 fun MeticulousImportSheet(
     config: MeticulousConfigState,
     history: List<MeticulousHistoryEntry>,
+    pourOverHistory: List<MeticulousPourOverEntry> = emptyList(),
     importedShotIds: Set<String>,
     isLoading: Boolean,
     onDismiss: () -> Unit,
     onRefreshHistory: () -> Unit,
+    onRefreshPourOverHistory: () -> Unit = {},
     onSyncProfiles: () -> Unit,
     onImportShotToLog: (MeticulousHistoryEntry) -> Unit,
     onImportAllShots: () -> Unit,
     onLoadShotIntoBrew: (MeticulousHistoryEntry) -> Unit,
+    onImportPourOverToLog: (MeticulousPourOverEntry) -> Unit = {},
+    onLoadPourOverIntoBrew: (MeticulousPourOverEntry) -> Unit = {},
     onPickShotJsonFile: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showPourOverTab by remember { mutableStateOf(false) }
     val unimportedCount = history.count { entry ->
         val key = entry.id.ifBlank { entry.dbKey?.toString().orEmpty() }
         key.isBlank() || key !in importedShotIds
@@ -73,6 +84,7 @@ fun MeticulousImportSheet(
     LaunchedEffect(config.baseUrl) {
         if (config.baseUrl.isNotBlank()) {
             onRefreshHistory()
+            onRefreshPourOverHistory()
         }
     }
 
@@ -110,7 +122,13 @@ fun MeticulousImportSheet(
                     )
                 }
                 if (config.baseUrl.isNotBlank()) {
-                    IconButton(onClick = onRefreshHistory, enabled = !isLoading) {
+                    IconButton(
+                        onClick = {
+                            onRefreshHistory()
+                            onRefreshPourOverHistory()
+                        },
+                        enabled = !isLoading
+                    ) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh history")
                     }
                 }
@@ -149,13 +167,19 @@ fun MeticulousImportSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "RECENT MACHINE SHOTS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
-                )
-                if (config.baseUrl.isNotBlank() && unimportedCount > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !showPourOverTab,
+                        onClick = { showPourOverTab = false },
+                        label = { Text("Espresso (${history.size})") }
+                    )
+                    FilterChip(
+                        selected = showPourOverTab,
+                        onClick = { showPourOverTab = true },
+                        label = { Text("Pour-Over (${pourOverHistory.size})") }
+                    )
+                }
+                if (!showPourOverTab && config.baseUrl.isNotBlank() && unimportedCount > 0) {
                     Button(
                         onClick = onImportAllShots,
                         enabled = !isLoading,
@@ -170,70 +194,231 @@ fun MeticulousImportSheet(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Import All ($unimportedCount)",
+                            text = "All ($unimportedCount)",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
                 }
             }
 
-            when {
-                config.baseUrl.isBlank() -> {
-                    Text(
-                        text = "Configure your Meticulous machine Wi-Fi address in Beans & Gear to browse machine history, or use “Import .json” above for local log files.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                isLoading && history.isEmpty() -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Loading shots from Meticulous…", style = MaterialTheme.typography.bodyMedium)
+            if (showPourOverTab) {
+                when {
+                    config.baseUrl.isBlank() -> {
+                        Text(
+                            text = "Configure your Meticulous Wi-Fi address in Beans & Gear to browse Dial Pour-Over sessions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    pourOverHistory.isEmpty() -> {
+                        Text(
+                            text = "No Pour-Over sessions found on Meticulous Dial. You can also record Filter curves live in Cadence using the Meticulous scale!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                items = pourOverHistory,
+                                key = { it.id.ifBlank { (it.dbKey ?: it.time).toString() } }
+                            ) { po ->
+                                val poKey = po.id.takeIf { it.isNotBlank() }?.let { "pourover:$it" }
+                                    ?: po.dbKey?.let { "pourover:$it" }.orEmpty()
+                                val alreadyImported = poKey.isNotBlank() && poKey in importedShotIds
+                                MeticulousPourOverRow(
+                                    entry = po,
+                                    alreadyImported = alreadyImported,
+                                    isLoading = isLoading,
+                                    onImportToLog = { onImportPourOverToLog(po) },
+                                    onLoadIntoBrew = {
+                                        onLoadPourOverIntoBrew(po)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-                history.isEmpty() -> {
-                    Text(
-                        text = "No shots returned from machine. Verify your phone and Meticulous are on the same Wi-Fi.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(
-                            items = history,
-                            key = { it.id.ifBlank { (it.dbKey ?: it.time).toString() } }
-                        ) { entry ->
-                            val shotKey = entry.id.ifBlank { entry.dbKey?.toString().orEmpty() }
-                            val alreadyImported = shotKey.isNotBlank() && shotKey in importedShotIds
-                            MeticulousHistoryRow(
-                                entry = entry,
-                                alreadyImported = alreadyImported,
-                                isLoading = isLoading,
-                                onImportToLog = { onImportShotToLog(entry) },
-                                onLoadIntoBrew = {
-                                    onLoadShotIntoBrew(entry)
-                                    onDismiss()
-                                }
-                            )
+            } else {
+                when {
+                    config.baseUrl.isBlank() -> {
+                        Text(
+                            text = "Configure your Meticulous machine Wi-Fi address in Beans & Gear to browse machine history, or use “Import .json” above for local log files.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    isLoading && history.isEmpty() -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Loading shots from Meticulous…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    history.isEmpty() -> {
+                        Text(
+                            text = "No shots returned from machine. Verify your phone and Meticulous are on the same Wi-Fi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                items = history,
+                                key = { it.id.ifBlank { (it.dbKey ?: it.time).toString() } }
+                            ) { entry ->
+                                val shotKey = entry.id.ifBlank { entry.dbKey?.toString().orEmpty() }
+                                val alreadyImported = shotKey.isNotBlank() && shotKey in importedShotIds
+                                MeticulousHistoryRow(
+                                    entry = entry,
+                                    alreadyImported = alreadyImported,
+                                    isLoading = isLoading,
+                                    onImportToLog = { onImportShotToLog(entry) },
+                                    onLoadIntoBrew = {
+                                        onLoadShotIntoBrew(entry)
+                                        onDismiss()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
 
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun MeticulousPourOverRow(
+    entry: MeticulousPourOverEntry,
+    alreadyImported: Boolean,
+    isLoading: Boolean,
+    onImportToLog: () -> Unit,
+    onLoadIntoBrew: () -> Unit
+) {
+    val title = entry.recipe?.profileName?.takeIf { it.isNotBlank() }
+        ?: entry.name.ifBlank { "Pour-Over Session" }
+    val timeMillis = if (entry.time in 1.0..10_000_000_000.0) {
+        (entry.time * 1000.0).toLong()
+    } else {
+        entry.time.toLong()
+    }
+    val dateLabel = if (timeMillis > 0L) {
+        SimpleDateFormat("MMM d • HH:mm", Locale.getDefault()).format(Date(timeMillis))
+    } else {
+        ""
+    }
+    val waterG = entry.measurements?.waterPouredG ?: entry.recipe?.targetWaterG
+    val meta = buildList {
+        if (dateLabel.isNotBlank()) add(dateLabel)
+        waterG?.takeIf { it > 0.0 }?.let { add(String.format(Locale.US, "%.0fg water", it)) }
+        if (entry.pours.isNotEmpty()) add("${entry.pours.size} pours")
+    }.joinToString(" • ")
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (alreadyImported) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DialedInGreen.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = DialedInGreen,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Imported",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DialedInGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onLoadIntoBrew,
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Load in Filter", style = MaterialTheme.typography.labelMedium)
+                }
+                Button(
+                    onClick = onImportToLog,
+                    enabled = !isLoading && !alreadyImported,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (alreadyImported) "Saved" else "Import",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
         }
     }
 }

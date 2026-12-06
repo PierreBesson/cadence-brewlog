@@ -95,4 +95,36 @@ class MeticulousApiClientTest {
         assertTrue(res.isFailure)
         assertNotNull(res.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun tareScale_and_listPourOverHistory_succeed() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"action":"tare","status":"ok"}"""))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "history": [
+                        {
+                          "id": "po-1",
+                          "time": 1735689600.0,
+                          "recipe": { "profileName": "V60 5-Pour", "doseG": 12.0, "targetWaterG": 200.0 },
+                          "measurements": { "waterPouredG": 200.5 },
+                          "pours": [],
+                          "samples": []
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        assertTrue(client.tareScale(baseUrl).isSuccess)
+        val poList = client.listPourOverHistory(baseUrl).getOrThrow()
+        assertEquals(1, poList.size)
+        assertEquals("po-1", poList[0].id)
+        assertEquals("V60 5-Pour", poList[0].recipe?.profileName)
+    }
 }

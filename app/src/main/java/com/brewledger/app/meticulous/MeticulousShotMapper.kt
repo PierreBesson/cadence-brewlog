@@ -1,5 +1,7 @@
 package com.brewledger.app.meticulous
 
+import com.brewledger.app.data.BrewMode
+import com.brewledger.app.data.PourStep
 import com.brewledger.app.data.PressureProfile
 import com.brewledger.app.data.ShotProfileEntity
 import com.brewledger.app.data.ShotTelemetryEntity
@@ -318,6 +320,161 @@ object MeticulousShotMapper {
             peakPressureBar != null && peakPressureBar > 7.0 -> PressureProfile.BAR_9
             else -> PressureProfile.FLOW_PROFILE
         }
+    }
+
+    fun smoothFlow(
+        points: List<ShotTelemetryPoint>,
+        windowSize: Int = 5
+    ): List<ShotTelemetryPoint> {
+        if (points.size < 3 || windowSize <= 1) return points
+        val half = windowSize / 2
+        return points.mapIndexed { idx, pt ->
+            val from = (idx - half).coerceAtLeast(0)
+            val to = (idx + half).coerceAtMost(points.lastIndex)
+            var sum = 0.0
+            for (i in from..to) {
+                sum += points[i].f
+            }
+            val avg = sum / (to - from + 1)
+            pt.copy(f = round2(avg))
+        }
+    }
+
+    fun buildFilterTelemetry(
+        rawPoints: List<ShotTelemetryPoint>,
+        pourSteps: List<PourStep>,
+        profileName: String = "Pour-Over",
+        targetWaterGrams: Double? = null,
+        shotId: String? = null
+    ): ShotTelemetryEntity {
+        val smoothed = smoothFlow(rawPoints, windowSize = 5)
+        val downsampled = downsample(smoothed, MAX_STORED_SAMPLES)
+        val peakFlow = downsampled.maxOfOrNull { it.f }?.takeIf { it > 0.0 }?.let { round1(it) }
+        val finalWeight = downsampled.maxOfOrNull { it.w }?.takeIf { it > 0.0 }?.let { round1(it) }
+            ?: targetWaterGrams
+        val maxTime = downsampled.lastOrNull()?.t ?: 0.0
+
+        val markers = pourSteps
+            .filter { it.startSeconds.toDouble() <= maxTime + 5.0 }
+            .map { step ->
+                PourMarker(
+                    label = "P${step.number}",
+                    timeSec = step.startSeconds.toDouble(),
+                    targetGrams = step.targetGrams
+                )
+            }
+        val metaJson = json.encodeToString(
+            FilterTelemetryMeta(
+                mode = BrewMode.FILTER.name,
+                pourMarkers = markers
+            )
+        )
+        return ShotTelemetryEntity(
+            brewEntryId = 0L,
+            meticulousShotId = shotId,
+            profileName = profileName.ifBlank { "Pour-Over" },
+            profileAuthor = "Meticulous Scale",
+            profileTemperatureC = null,
+            profileFinalWeightG = finalWeight,
+            profileJson = metaJson,
+            samplesJson = json.encodeToString(downsampled),
+            peakPressureBar = null,
+            peakFlowMlPerSec = peakFlow,
+            avgTemperatureC = null
+        )
+    }
+
+    fun mapPourOverEntry(entry: MeticulousPourOverEntry): ParsedPourOverSession {
+        val rawPoints = entry.samples.map { s ->
+            val sec = if ((entry.samples.lastOrNull()?.t ?: 0.0) > 600.0) s.t / 1000.0 else s.t
+            ShotTelemetryPoint(
+                t = round2(sec),
+                p = 0.0,
+                f = round2(s.f.coerceAtLeast(0.0)),
+                w = round2(s.w.coerceAtLeast(0.0)),
+                temp = null,
+                s = if (s.p > 0) "P${s.p}" else null
+            )
+        }
+        val smoothed = smoothFlow(rawPoints, windowSize = 5)
+        val downsampled = downsample(smoothed, MAX_STORED_SAMPLES)
+
+        val totalTimeSec = rawPoints.lastOrNull()?.t?.takeIf { it > 0.0 }
+            ?: entry.pours.lastOrNull()?.endTimeMs?.div(1000.0)
+            ?: 0.0
+        val finalWater = entry.measurements?.waterPouredG?.takeIf { it > 0.5 }
+            ?: rawPoints.maxOfOrNull { it.w }?.takeIf { it > 0.5 }
+            ?: entry.recipe?.targetWaterG?.takeIf { it > 0.5 }
+            ?: 200.0
+        val dose = entry.measurements?.doseG?.takeIf { it > 0.5 }
+            ?: entry.recipe?.doseG?.takeIf { it > 0.5 }
+        val temp = entry.measurements?.waterTemperatureC?.takeIf { it in 60.0..105.0 }
+            ?: entry.recipe?.temperatureC?.takeIf { it in 60.0..105.0 }
+        val profileName = entry.recipe?.profileName?.takeIf { it.isNotBlank() }
+            ?: entry.name.takeIf { it.isNotBlank() }
+            ?: "Meticulous Pour-Over"
+        val pourCount = entry.pours.size.takeIf { it > 0 }
+            ?: entry.samples.maxOfOrNull { it.p }?.takeIf { it > 0 }
+            ?: 1
+
+        val markers = entry.pours.map { pour ->
+            PourMarker(
+                label = "P${pour.number}",
+                timeSec = round1(pour.startTimeMs / 1000.0),
+                targetGrams = pour.endWeightG.roundToInt().takeIf { it > 0 }
+            )
+        }
+        val metaJson = json.encodeToString(
+            FilterTelemetryMeta(
+                mode = BrewMode.FILTER.name,
+                pourMarkers = markers
+            )
+        )
+        val shotId = entry.id.takeIf { it.isNotBlank() }?.let { "pourover:$it" }
+            ?: entry.dbKey?.let { "pourover:$it" }
+        val peakFlow = downsampled.maxOfOrNull { it.f }?.takeIf { it > 0.0 }?.let { round1(it) }
+
+        val telemetry = ShotTelemetryEntity(
+            brewEntryId = 0L,
+            meticulousShotId = shotId,
+            profileName = profileName,
+            profileAuthor = "Meticulous Pour-Over",
+            profileTemperatureC = temp,
+            profileFinalWeightG = round1(finalWater),
+            profileJson = metaJson,
+            samplesJson = json.encodeToString(downsampled),
+            peakPressureBar = null,
+            peakFlowMlPerSec = peakFlow,
+            avgTemperatureC = temp
+        )
+
+        return ParsedPourOverSession(
+            shotId = shotId,
+            timestampMillis = normalizeEpochMillis(entry.time),
+            profileName = profileName,
+            doseGrams = dose?.let { round1(it) },
+            waterGrams = round1(finalWater),
+            timeSeconds = round1(totalTimeSec),
+            temperatureCelsius = temp?.let { round1(it) },
+            pourCount = pourCount,
+            telemetry = telemetry
+        )
+    }
+
+    fun decodeFilterTelemetryMeta(profileJson: String?): FilterTelemetryMeta? {
+        if (profileJson.isNullOrBlank()) return null
+        return runCatching {
+            val meta = json.decodeFromString<FilterTelemetryMeta>(profileJson)
+            if (meta.mode.equals(BrewMode.FILTER.name, ignoreCase = true)) meta else null
+        }.getOrNull()
+    }
+
+    fun isFilterTelemetry(telemetry: ShotTelemetryEntity, brewMethod: String? = null): Boolean {
+        if (brewMethod.equals(BrewMode.FILTER.name, ignoreCase = true)) return true
+        if (decodeFilterTelemetryMeta(telemetry.profileJson) != null) return true
+        return telemetry.peakPressureBar == null &&
+            telemetry.profileAuthor.contains("Scale", ignoreCase = true) ||
+            telemetry.profileAuthor.contains("Pour-Over", ignoreCase = true)
     }
 
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0

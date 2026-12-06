@@ -935,7 +935,7 @@ private fun BrewDetailSheet(
             }
 
             if (telemetry != null) {
-                ShotGraphCard(telemetry = telemetry)
+                ShotGraphCard(telemetry = telemetry, isFilterBrew = isFilter)
             }
 
             Surface(

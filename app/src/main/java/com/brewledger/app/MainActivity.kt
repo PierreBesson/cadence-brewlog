@@ -332,6 +332,8 @@ fun BrewLedgerApp(
     val discoveredMachines by viewModel.discoveredMachines.collectAsStateWithLifecycle()
     val isScanningMachines by viewModel.isScanningMachines.collectAsStateWithLifecycle()
     val meticulousHistory by viewModel.meticulousHistory.collectAsStateWithLifecycle()
+    val meticulousPourOverHistory by viewModel.meticulousPourOverHistory.collectAsStateWithLifecycle()
+    val filterAutoStartArmed by viewModel.filterAutoStartArmed.collectAsStateWithLifecycle()
     val importedMeticulousShotIds by viewModel.importedMeticulousShotIds.collectAsStateWithLifecycle()
     val isLoadingMeticulous by viewModel.isLoadingMeticulous.collectAsStateWithLifecycle()
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
@@ -414,10 +416,12 @@ fun BrewLedgerApp(
         com.brewledger.app.ui.screens.MeticulousImportSheet(
             config = meticulousConfig,
             history = meticulousHistory,
+            pourOverHistory = meticulousPourOverHistory,
             importedShotIds = importedMeticulousShotIds,
             isLoading = isLoadingMeticulous,
             onDismiss = { showMeticulousImportSheet = false },
             onRefreshHistory = viewModel::loadMeticulousHistory,
+            onRefreshPourOverHistory = viewModel::loadMeticulousPourOverHistory,
             onSyncProfiles = viewModel::syncProfilesFromMeticulous,
             onImportShotToLog = { entry ->
                 viewModel.importMeticulousHistoryShot(entry, loadIntoBrewInstead = false)
@@ -425,6 +429,13 @@ fun BrewLedgerApp(
             onImportAllShots = viewModel::importAllMeticulousHistoryShots,
             onLoadShotIntoBrew = { entry ->
                 viewModel.importMeticulousHistoryShot(entry, loadIntoBrewInstead = true)
+                selectedTab = BrewTab.BREW
+            },
+            onImportPourOverToLog = { po ->
+                viewModel.importMeticulousPourOver(po, loadIntoBrewInstead = false)
+            },
+            onLoadPourOverIntoBrew = { po ->
+                viewModel.importMeticulousPourOver(po, loadIntoBrewInstead = true)
                 selectedTab = BrewTab.BREW
             },
             onPickShotJsonFile = {
@@ -821,9 +832,15 @@ fun BrewLedgerApp(
                     meticulousConfig = meticulousConfig,
                     meticulousLiveState = meticulousLiveState,
                     isLoadingMeticulous = isLoadingMeticulous,
+                    filterAutoStartArmed = filterAutoStartArmed,
                     onPullLastMeticulousShot = { viewModel.pullLastShotFromMeticulous(silentIfEmpty = false) },
+                    onPullLastPourOver = viewModel::pullLastPourOverFromMeticulous,
                     onOpenMeticulousImport = { showMeticulousImportSheet = true },
                     onClearPendingShotTelemetry = viewModel::clearPendingShotTelemetry,
+                    onTareMeticulousScale = viewModel::tareMeticulousScale,
+                    onApplyMeasuredWeightToDose = viewModel::applyMeasuredWeightToDose,
+                    onToggleFilterAutoStart = viewModel::toggleFilterAutoStartArmed,
+                    onPourScheduleChanged = viewModel::updateActivePourSchedule,
                     modifier = Modifier
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)

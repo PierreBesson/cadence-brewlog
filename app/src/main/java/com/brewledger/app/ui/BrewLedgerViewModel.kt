@@ -16,21 +16,26 @@ import com.brewledger.app.data.ExtractionLevel
 import com.brewledger.app.data.FilterDripper
 import com.brewledger.app.data.FilterPaper
 import com.brewledger.app.data.MilkType
+import com.brewledger.app.data.PourStep
 import com.brewledger.app.data.PressureProfile
 import com.brewledger.app.data.ShotProfileEntity
 import com.brewledger.app.data.ShotStyle
 import com.brewledger.app.data.ShotTelemetryEntity
 import com.brewledger.app.data.SuggestedTweak
 import com.brewledger.app.meticulous.DiscoveredMachine
+import com.brewledger.app.meticulous.FilterScaleRecorder
 import com.brewledger.app.meticulous.MeticulousApiClient
 import com.brewledger.app.meticulous.MeticulousConfigState
 import com.brewledger.app.meticulous.MeticulousConfigStore
+import com.brewledger.app.meticulous.MeticulousConnectionStatus
 import com.brewledger.app.meticulous.MeticulousHistoryEntry
 import com.brewledger.app.meticulous.MeticulousLiveMonitor
 import com.brewledger.app.meticulous.MeticulousLiveState
 import com.brewledger.app.meticulous.MeticulousNsdDiscovery
+import com.brewledger.app.meticulous.MeticulousPourOverEntry
 import com.brewledger.app.meticulous.MeticulousShotMapper
 import com.brewledger.app.meticulous.ParsedMeticulousShot
+import com.brewledger.app.meticulous.ParsedPourOverSession
 import com.brewledger.app.sync.SheetsSyncEngine
 import com.brewledger.app.sync.SyncConfigState
 import com.brewledger.app.sync.SyncConfigStore
@@ -193,6 +198,12 @@ class BrewLedgerViewModel(
     private val _meticulousHistory = MutableStateFlow<List<MeticulousHistoryEntry>>(emptyList())
     val meticulousHistory: StateFlow<List<MeticulousHistoryEntry>> = _meticulousHistory.asStateFlow()
 
+    private val _meticulousPourOverHistory = MutableStateFlow<List<MeticulousPourOverEntry>>(emptyList())
+    val meticulousPourOverHistory: StateFlow<List<MeticulousPourOverEntry>> = _meticulousPourOverHistory.asStateFlow()
+
+    private val _filterAutoStartArmed = MutableStateFlow(false)
+    val filterAutoStartArmed: StateFlow<Boolean> = _filterAutoStartArmed.asStateFlow()
+
     private val _importedMeticulousShotIds = MutableStateFlow<Set<String>>(emptySet())
     val importedMeticulousShotIds: StateFlow<Set<String>> = _importedMeticulousShotIds.asStateFlow()
 
@@ -251,6 +262,8 @@ class BrewLedgerViewModel(
     private var timerJob: Job? = null
     private var timerBaseMillis: Long = 0L
     private var discoveryJob: Job? = null
+    private val filterScaleRecorder = FilterScaleRecorder()
+    private var currentPourSchedule: List<PourStep> = BrewMath.buildJoachimPourSchedule(200.0, 5)
 
     init {
         viewModelScope.launch {
@@ -267,6 +280,52 @@ class BrewLedgerViewModel(
                     val cfg = meticulousConfig.value
                     if (cfg.isEnabled && cfg.autoFillOnShotComplete && _activeBrew.value.brewMode == BrewMode.ESPRESSO) {
                         pullLastShotAfterExtraction()
+                    }
+                }
+            }
+            viewModelScope.launch {
+                monitor.liveState.collect { live ->
+                    val cfg = meticulousConfig.value
+                    val active = _activeBrew.value
+                    if (!cfg.isEnabled || active.brewMode != BrewMode.FILTER) return@collect
+                    val isConnected = live.status == MeticulousConnectionStatus.CONNECTED ||
+                        live.status == MeticulousConnectionStatus.EXTRACTING
+                    if (!isConnected) return@collect
+
+                    if (_filterAutoStartArmed.value && !active.isTimerRunning && active.timerPhase != TimerPhase.DONE) {
+                        if (filterScaleRecorder.shouldAutoStart(live.weightGrams)) {
+                            _filterAutoStartArmed.value = false
+                            filterScaleRecorder.reset()
+                            primaryTimerAction()
+                        }
+                    } else if (active.isTimerRunning) {
+                        val schedule = currentPourSchedule.ifEmpty {
+                            BrewMath.buildJoachimPourSchedule(active.yieldGrams, active.pourCount)
+                        }
+                        val autoStop = filterScaleRecorder.onScaleReading(
+                            elapsedSec = active.timeSeconds,
+                            weightGrams = live.weightGrams,
+                            gravimetricFlowGps = live.flowMlPerSec,
+                            targetWaterGrams = active.yieldGrams,
+                            schedule = schedule,
+                            profileName = "${active.filterDripper.label} Pour-Over"
+                        )
+                        if (autoStop != null) {
+                            timerJob?.cancel()
+                            timerJob = null
+                            filterScaleRecorder.reset()
+                            _activeBrew.update { st ->
+                                st.copy(
+                                    timerPhase = TimerPhase.DONE,
+                                    timeSeconds = autoStop.finalTimeSeconds,
+                                    yieldGrams = if (autoStop.finalWaterGrams >= 10.0) autoStop.finalWaterGrams else st.yieldGrams,
+                                    pendingShotTelemetry = autoStop.telemetry,
+                                    showStirReminder = autoStop.finalTimeSeconds >= 5.0,
+                                    loadedFromLabel = "Meticulous Scale • ${BrewMath.formatGrams(autoStop.finalWaterGrams)}"
+                                )
+                            }
+                            _snackbarMessage.value = "Pour-over auto-stopped (${BrewMath.formatGrams(autoStop.finalWaterGrams)} in ${BrewMath.formatMinSec(autoStop.finalTimeSeconds)})"
+                        }
                     }
                 }
             }
@@ -779,16 +838,45 @@ class BrewLedgerViewModel(
     fun stopShotTimer() {
         timerJob?.cancel()
         timerJob = null
+        val current = _activeBrew.value
+        val filterResult = if (current.brewMode == BrewMode.FILTER && filterScaleRecorder.sampleCount() >= 2) {
+            val schedule = currentPourSchedule.ifEmpty {
+                BrewMath.buildJoachimPourSchedule(current.yieldGrams, current.pourCount)
+            }
+            val liveWeight = meticulousLiveState.value.weightGrams
+            filterScaleRecorder.finishManual(
+                elapsedSec = current.timeSeconds,
+                currentWeightGrams = liveWeight,
+                targetWaterGrams = current.yieldGrams,
+                schedule = schedule,
+                profileName = "${current.filterDripper.label} Pour-Over"
+            ).also { filterScaleRecorder.reset() }
+        } else {
+            null
+        }
         _activeBrew.update {
             it.copy(
                 timerPhase = TimerPhase.DONE,
-                showStirReminder = it.timeSeconds >= 5.0
+                showStirReminder = it.timeSeconds >= 5.0,
+                yieldGrams = if (filterResult != null && filterResult.finalWaterGrams >= 10.0) {
+                    filterResult.finalWaterGrams
+                } else {
+                    it.yieldGrams
+                },
+                pendingShotTelemetry = filterResult?.telemetry ?: it.pendingShotTelemetry,
+                loadedFromLabel = if (filterResult != null) {
+                    "Meticulous Scale • ${BrewMath.formatGrams(filterResult.finalWaterGrams)}"
+                } else {
+                    it.loadedFromLabel
+                }
             )
         }
     }
 
     fun resetShotTimer() {
         stopTimerInternal(resetElapsed = true)
+        filterScaleRecorder.reset()
+        _filterAutoStartArmed.value = false
         _activeBrew.update {
             it.copy(
                 preInfusionSeconds = if (it.brewMode == BrewMode.ESPRESSO) 0.0 else it.preInfusionSeconds,
@@ -832,6 +920,8 @@ class BrewLedgerViewModel(
         val isFilter = state.brewMode == BrewMode.FILTER
 
         stopTimerInternal(resetElapsed = true)
+        filterScaleRecorder.reset()
+        _filterAutoStartArmed.value = false
 
         val waterLabel = buildList {
             equip?.waterProfile?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -881,12 +971,12 @@ class BrewLedgerViewModel(
             basketSnapshot = if (isFilter) state.filterPaper.label else equip?.basket.orEmpty(),
             waterSnapshot = waterLabel,
             createdAt = System.currentTimeMillis(),
-            meticulousShotId = if (isFilter) null else state.pendingMeticulousShotId,
-            hasShotGraph = !isFilter && state.pendingShotTelemetry != null
+            meticulousShotId = state.pendingMeticulousShotId,
+            hasShotGraph = state.pendingShotTelemetry != null
         )
 
         viewModelScope.launch {
-            if (!isFilter && state.pendingShotTelemetry != null) {
+            if (state.pendingShotTelemetry != null) {
                 repository.logBrewWithTelemetry(entry, state.pendingShotTelemetry)
             } else {
                 repository.logBrew(entry)
@@ -1517,6 +1607,160 @@ class BrewLedgerViewModel(
             _snackbarMessage.value = "Imported ${parsed.profileName} (${BrewMath.formatGrams(parsed.yieldGrams)} in ${BrewMath.formatSeconds(parsed.timeSeconds)})"
         }
         return true
+    }
+
+    // === Meticulous Scale (Tare, Bean Weighing, Filter Pour-Over) ===
+
+    fun updateActivePourSchedule(schedule: List<PourStep>) {
+        if (schedule.isNotEmpty()) {
+            currentPourSchedule = schedule
+        }
+    }
+
+    fun tareMeticulousScale() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) {
+            _snackbarMessage.value = "Set your Meticulous machine address in Beans & Gear first"
+            return
+        }
+        viewModelScope.launch {
+            val res = meticulousApiClient.tareScale(baseUrl)
+            res.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Failed to tare Meticulous scale"
+            }
+        }
+    }
+
+    fun applyMeasuredWeightToDose() {
+        val active = _activeBrew.value
+        val live = meticulousLiveState.value
+        if (active.isTimerRunning || live.status == MeticulousConnectionStatus.EXTRACTING) return
+        val w = live.weightGrams
+        if (!FilterScaleRecorder.isValidDoseWeight(w)) {
+            _snackbarMessage.value = "Place coffee dose (0.5g–50g) on Meticulous scale"
+            return
+        }
+        val rounded = (w * 10.0).roundToInt() / 10.0
+        _activeBrew.update { it.copy(doseGrams = rounded) }
+        _snackbarMessage.value = "Dose set to ${BrewMath.formatGrams(rounded)} from Meticulous scale"
+    }
+
+    fun toggleFilterAutoStartArmed() {
+        val next = !_filterAutoStartArmed.value
+        _filterAutoStartArmed.value = next
+        if (next) {
+            filterScaleRecorder.reset()
+        }
+    }
+
+    fun pullLastPourOverFromMeticulous() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) {
+            _snackbarMessage.value = "Set your Meticulous machine address in Beans & Gear first"
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val res = meticulousApiClient.getLastPourOver(baseUrl)
+            _isLoadingMeticulous.value = false
+            res.onSuccess { entry ->
+                if (entry == null) {
+                    _snackbarMessage.value = "No Pour-Over session found on Meticulous"
+                    return@onSuccess
+                }
+                val parsed = MeticulousShotMapper.mapPourOverEntry(entry)
+                applyParsedPourOverToActiveBrew(parsed)
+                _snackbarMessage.value = "Loaded Pour-Over (${BrewMath.formatGrams(parsed.waterGrams)} in ${BrewMath.formatMinSec(parsed.timeSeconds)})"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Failed to fetch Pour-Over from Meticulous"
+            }
+        }
+    }
+
+    fun loadMeticulousPourOverHistory() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) return
+        viewModelScope.launch {
+            _importedMeticulousShotIds.value = repository.getImportedMeticulousShotIds()
+            meticulousApiClient.listPourOverHistory(baseUrl, maxResults = 25).onSuccess { list ->
+                _meticulousPourOverHistory.value = list
+            }
+        }
+    }
+
+    fun importMeticulousPourOver(entry: MeticulousPourOverEntry, loadIntoBrewInstead: Boolean = false) {
+        viewModelScope.launch {
+            val parsed = MeticulousShotMapper.mapPourOverEntry(entry)
+            if (loadIntoBrewInstead) {
+                applyParsedPourOverToActiveBrew(parsed)
+                _snackbarMessage.value = "Loaded ${parsed.profileName} into Filter Brew"
+            } else {
+                saveParsedPourOverDirectly(parsed)
+                _importedMeticulousShotIds.value = repository.getImportedMeticulousShotIds()
+            }
+        }
+    }
+
+    private fun applyParsedPourOverToActiveBrew(parsed: ParsedPourOverSession) {
+        _activeBrew.update { state ->
+            state.copy(
+                brewMode = BrewMode.FILTER,
+                doseGrams = parsed.doseGrams ?: state.doseGrams,
+                yieldGrams = parsed.waterGrams,
+                timeSeconds = parsed.timeSeconds,
+                temperatureCelsius = parsed.temperatureCelsius ?: state.temperatureCelsius,
+                pourCount = parsed.pourCount.coerceIn(1, 8),
+                timerPhase = TimerPhase.DONE,
+                timerElapsedMillis = (parsed.timeSeconds * 1000.0).toLong(),
+                loadedFromLabel = "Meticulous Pour-Over • ${parsed.profileName}",
+                pendingShotTelemetry = parsed.telemetry,
+                pendingMeticulousShotId = parsed.shotId
+            )
+        }
+    }
+
+    private suspend fun saveParsedPourOverDirectly(parsed: ParsedPourOverSession) {
+        val shotId = parsed.shotId
+        if (shotId != null && repository.hasMeticulousShot(shotId)) {
+            _snackbarMessage.value = "Pour-Over already imported in Past Brews"
+            return
+        }
+        val state = _activeBrew.value
+        val selectedBean = allBeans.value.firstOrNull { it.id == state.selectedBeanId }
+        val equip = equipment.value
+        val waterLabel = buildList {
+            equip?.waterProfile?.takeIf { it.isNotBlank() }?.let { add(it) }
+            equip?.waterTdsPpm?.let { add("$it ppm") }
+        }.joinToString(" • ")
+
+        val entry = BrewEntryEntity(
+            coffeeBeanId = selectedBean?.id,
+            coffeeNameSnapshot = selectedBean?.name ?: state.customCoffeeName.ifBlank { "House Coffee" },
+            roasterSnapshot = selectedBean?.roaster.orEmpty(),
+            brewMethod = BrewMode.FILTER.name,
+            shotStyle = parsed.profileName,
+            pressureProfile = PressureProfile.FLOW_PROFILE.name,
+            drinkType = DrinkType.ESPRESSO.name,
+            milkType = MilkType.NONE.name,
+            pourCount = parsed.pourCount,
+            dripper = state.filterDripper.label,
+            filterPaper = state.filterPaper.label,
+            grindSize = state.grindSize.ifBlank { "—" },
+            doseGrams = parsed.doseGrams ?: state.doseGrams,
+            yieldGrams = parsed.waterGrams,
+            preInfusionSeconds = 30.0,
+            timeSeconds = parsed.timeSeconds,
+            temperatureCelsius = parsed.temperatureCelsius ?: state.temperatureCelsius,
+            machineSnapshot = state.filterDripper.label,
+            grinderSnapshot = equip?.grinder.orEmpty(),
+            basketSnapshot = state.filterPaper.label,
+            waterSnapshot = waterLabel,
+            createdAt = parsed.timestampMillis,
+            meticulousShotId = shotId,
+            hasShotGraph = parsed.telemetry.samplesJson.length > 2
+        )
+        repository.logBrewWithTelemetry(entry, parsed.telemetry)
+        _snackbarMessage.value = "Imported Pour-Over (${BrewMath.formatGrams(parsed.waterGrams)} in ${BrewMath.formatMinSec(parsed.timeSeconds)})"
     }
 
     override fun onCleared() {

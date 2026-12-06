@@ -192,3 +192,85 @@ data class MeticulousLiveState(
     val elapsedSeconds: Double = 0.0,
     val errorMessage: String? = null
 )
+
+// === Meticulous Pour-Over Models ===
+
+@Serializable
+data class MeticulousPourOverSample(
+    val t: Double = 0.0,
+    val w: Double = 0.0,
+    val f: Double = 0.0,
+    val p: Int = 0
+)
+
+@Serializable
+data class MeticulousPourOverPour(
+    val number: Int = 1,
+    val startTimeMs: Double = 0.0,
+    val endTimeMs: Double = 0.0,
+    val startWeightG: Double = 0.0,
+    val endWeightG: Double = 0.0,
+    val waterG: Double = 0.0,
+    val averageFlowGps: Double = 0.0,
+    val peakFlowGps: Double = 0.0
+)
+
+@Serializable
+data class MeticulousPourOverRecipe(
+    val profileId: String? = null,
+    val profileName: String = "",
+    val doseG: Double? = null,
+    val temperatureC: Double? = null,
+    val targetWaterG: Double? = null,
+    val targetDurationMs: Double? = null
+)
+
+@Serializable
+data class MeticulousPourOverMeasurements(
+    val doseG: Double? = null,
+    val waterTemperatureC: Double? = null,
+    val waterPouredG: Double? = null,
+    val beverageG: Double? = null
+)
+
+@Serializable
+data class MeticulousPourOverEntry(
+    val id: String = "",
+    @SerialName("db_key") val dbKey: Long? = null,
+    val time: Double = 0.0,
+    val name: String = "",
+    val recipe: MeticulousPourOverRecipe? = null,
+    val measurements: MeticulousPourOverMeasurements? = null,
+    val pours: List<MeticulousPourOverPour> = emptyList(),
+    val samples: List<MeticulousPourOverSample> = emptyList()
+)
+
+@Serializable
+data class MeticulousPourOverResponse(
+    val history: List<MeticulousPourOverEntry> = emptyList()
+)
+
+@Serializable
+data class PourMarker(
+    val label: String,
+    val timeSec: Double,
+    val targetGrams: Int? = null
+)
+
+@Serializable
+data class FilterTelemetryMeta(
+    val mode: String = "FILTER",
+    val pourMarkers: List<PourMarker> = emptyList()
+)
+
+data class ParsedPourOverSession(
+    val shotId: String?,
+    val timestampMillis: Long,
+    val profileName: String,
+    val doseGrams: Double?,
+    val waterGrams: Double,
+    val timeSeconds: Double,
+    val temperatureCelsius: Double?,
+    val pourCount: Int,
+    val telemetry: ShotTelemetryEntity
+)
