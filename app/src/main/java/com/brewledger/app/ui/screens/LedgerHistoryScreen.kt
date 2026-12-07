@@ -966,7 +966,6 @@ private fun BrewLedgerCard(
                 val locType = BrewLocationType.fromNameOrDefault(brew.locationType)
                 val locLabel = when (locType) {
                     BrewLocationType.COFFEE_SHOP -> brew.locationName.ifBlank { strings.locationCoffeeShop }
-                    BrewLocationType.METICULOUS -> strings.locationMeticulous
                     BrewLocationType.HOME -> strings.locationHome
                 }
                 SmallIconBadge(
@@ -974,15 +973,21 @@ private fun BrewLedgerCard(
                     text = locLabel,
                     containerColor = when (locType) {
                         BrewLocationType.COFFEE_SHOP -> MaterialTheme.colorScheme.tertiaryContainer
-                        BrewLocationType.METICULOUS -> MaterialTheme.colorScheme.secondaryContainer
                         BrewLocationType.HOME -> MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     contentColor = when (locType) {
                         BrewLocationType.COFFEE_SHOP -> MaterialTheme.colorScheme.onTertiaryContainer
-                        BrewLocationType.METICULOUS -> MaterialTheme.colorScheme.onSecondaryContainer
                         BrewLocationType.HOME -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
+                if (brew.meticulousShotId != null || brew.hasShotGraph) {
+                    SmallIconBadge(
+                        icon = MeticulousLogoIcon,
+                        text = strings.locationMeticulous,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
                 SmallBadge(
                     text = BrewMath.formatRatio(brew.doseGrams, brew.yieldGrams),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1147,7 +1152,6 @@ private fun SmallIconBadge(
 private fun locationIconFor(type: BrewLocationType): ImageVector = when (type) {
     BrewLocationType.HOME -> HomeLogoIcon
     BrewLocationType.COFFEE_SHOP -> CoffeeShopLogoIcon
-    BrewLocationType.METICULOUS -> MeticulousLogoIcon
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

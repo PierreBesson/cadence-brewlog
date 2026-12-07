@@ -288,7 +288,8 @@ class BrewLedgerViewModel(
                 brew.cooledNotes.lowercase(Locale.ROOT).contains(query) ||
                 brew.grindSize.lowercase(Locale.ROOT).contains(query) ||
                 brew.locationName.lowercase(Locale.ROOT).contains(query) ||
-                brewLocation.label.lowercase(Locale.ROOT).contains(query)
+                brewLocation.label.lowercase(Locale.ROOT).contains(query) ||
+                ((brew.meticulousShotId != null || brew.hasShotGraph) && "meticulous".contains(query))
             matchesFilter && matchesMethod && matchesBean && matchesProcess && matchesLocation && matchesQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -355,7 +356,6 @@ class BrewLedgerViewModel(
                                     timeSeconds = autoStop.finalTimeSeconds,
                                     yieldGrams = if (autoStop.finalWaterGrams >= 10.0) autoStop.finalWaterGrams else st.yieldGrams,
                                     pendingShotTelemetry = autoStop.telemetry,
-                                    locationType = BrewLocationType.METICULOUS,
                                     showStirReminder = autoStop.finalTimeSeconds >= 5.0,
                                     loadedFromLabel = "Meticulous Scale • ${BrewMath.formatGrams(autoStop.finalWaterGrams)}"
                                 )
@@ -900,7 +900,6 @@ class BrewLedgerViewModel(
                     it.yieldGrams
                 },
                 pendingShotTelemetry = filterResult?.telemetry ?: it.pendingShotTelemetry,
-                locationType = if (filterResult != null) BrewLocationType.METICULOUS else it.locationType,
                 loadedFromLabel = if (filterResult != null) {
                     "Meticulous Scale • ${BrewMath.formatGrams(filterResult.finalWaterGrams)}"
                 } else {
@@ -973,11 +972,7 @@ class BrewLedgerViewModel(
             equip?.waterTdsPpm?.let { add("$it ppm") }
         }.joinToString(" • ")
 
-        val resolvedLocationType = when {
-            state.locationType == BrewLocationType.COFFEE_SHOP -> BrewLocationType.COFFEE_SHOP
-            state.pendingMeticulousShotId != null || state.pendingShotTelemetry != null -> BrewLocationType.METICULOUS
-            else -> state.locationType
-        }
+        val resolvedLocationType = state.locationType
         val resolvedLocationName = if (resolvedLocationType == BrewLocationType.COFFEE_SHOP) {
             state.locationName.trim()
         } else {
@@ -1818,8 +1813,7 @@ class BrewLedgerViewModel(
                 timerElapsedMillis = (parsed.timeSeconds * 1000.0).toLong(),
                 loadedFromLabel = sourceLabel,
                 pendingShotTelemetry = parsed.telemetry,
-                pendingMeticulousShotId = parsed.shotId,
-                locationType = BrewLocationType.METICULOUS
+                pendingMeticulousShotId = parsed.shotId
             )
         }
     }
@@ -1869,8 +1863,7 @@ class BrewLedgerViewModel(
             waterSnapshot = waterLabel,
             createdAt = parsed.timestampMillis,
             meticulousShotId = shotId,
-            hasShotGraph = parsed.telemetry.samplesJson.length > 2,
-            locationType = BrewLocationType.METICULOUS.name
+            hasShotGraph = parsed.telemetry.samplesJson.length > 2
         )
         repository.logBrewWithTelemetry(entry, parsed.telemetry)
         if (emitSnackbar) {
@@ -1984,8 +1977,7 @@ class BrewLedgerViewModel(
                 timerElapsedMillis = (parsed.timeSeconds * 1000.0).toLong(),
                 loadedFromLabel = "Meticulous Pour-Over • ${parsed.profileName}",
                 pendingShotTelemetry = parsed.telemetry,
-                pendingMeticulousShotId = parsed.shotId,
-                locationType = BrewLocationType.METICULOUS
+                pendingMeticulousShotId = parsed.shotId
             )
         }
     }
@@ -2028,8 +2020,7 @@ class BrewLedgerViewModel(
             waterSnapshot = waterLabel,
             createdAt = parsed.timestampMillis,
             meticulousShotId = shotId,
-            hasShotGraph = parsed.telemetry.samplesJson.length > 2,
-            locationType = BrewLocationType.METICULOUS.name
+            hasShotGraph = parsed.telemetry.samplesJson.length > 2
         )
         repository.logBrewWithTelemetry(entry, parsed.telemetry)
         _snackbarMessage.value = "Imported Pour-Over (${BrewMath.formatGrams(parsed.waterGrams)} in ${BrewMath.formatMinSec(parsed.timeSeconds)})"

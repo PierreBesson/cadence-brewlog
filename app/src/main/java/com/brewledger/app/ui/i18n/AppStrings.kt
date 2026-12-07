@@ -296,7 +296,6 @@ data class AppStrings(
 fun AppStrings.locationTypeLabel(type: BrewLocationType): String = when (type) {
     BrewLocationType.HOME -> locationHome
     BrewLocationType.COFFEE_SHOP -> locationCoffeeShop
-    BrewLocationType.METICULOUS -> locationMeticulous
 }
 
 fun AppStrings.brewModeLabel(mode: BrewMode): String = when (mode) {

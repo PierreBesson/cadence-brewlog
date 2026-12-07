@@ -147,9 +147,6 @@ abstract class BrewLedgerDatabase : RoomDatabase() {
 
                 db.execSQL("ALTER TABLE brew_entries ADD COLUMN locationType TEXT NOT NULL DEFAULT 'HOME'")
                 db.execSQL("ALTER TABLE brew_entries ADD COLUMN locationName TEXT NOT NULL DEFAULT ''")
-                db.execSQL(
-                    "UPDATE brew_entries SET locationType = 'METICULOUS' WHERE meticulousShotId IS NOT NULL OR hasShotGraph = 1"
-                )
             }
         }
 

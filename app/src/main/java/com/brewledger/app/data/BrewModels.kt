@@ -21,8 +21,7 @@ enum class BrewMode(val label: String) {
 
 enum class BrewLocationType(val label: String) {
     HOME("Home"),
-    COFFEE_SHOP("Coffee Shop"),
-    METICULOUS("Meticulous");
+    COFFEE_SHOP("Coffee Shop");
 
     companion object {
         fun fromNameOrDefault(name: String?): BrewLocationType =

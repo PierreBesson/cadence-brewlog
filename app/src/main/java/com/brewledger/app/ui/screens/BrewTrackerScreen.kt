@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Coffee
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExposureZero
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -407,15 +409,6 @@ fun BrewTrackerScreen(
             }
         }
 
-        // Brew Location Selector (Home by default, Coffee Shop + location name, Meticulous auto when from M)
-        BrewLocationSelectorCard(
-            locationType = state.locationType,
-            locationName = state.locationName,
-            recentCoffeeShops = recentCoffeeShops,
-            onSelectLocationType = onSelectLocationType,
-            onUpdateLocationName = onUpdateLocationName
-        )
-
         if (beanMenuExpanded) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
@@ -658,8 +651,24 @@ fun BrewTrackerScreen(
                 meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
             )
 
+        if (meticulousConfig.isEnabled) {
+            MeticulousLiveStrip(
+                config = meticulousConfig,
+                liveState = meticulousLiveState,
+                isFilterMode = isFilter,
+                isTimerRunning = state.isTimerRunning,
+                filterAutoStartArmed = if (isFilter) filterAutoStartArmed else false,
+                isLoading = isLoadingMeticulous,
+                onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
+                onOpenImport = onOpenMeticulousImport,
+                onTareScale = onTareMeticulousScale,
+                onApplyWeightToDose = onApplyMeasuredWeightToDose,
+                onToggleAutoStart = if (isFilter) onToggleFilterAutoStart else ({})
+            )
+        }
+
         if (isFilter) {
-            // === FILTER MODE (Pour-Over Timer & Schedule) ===
+            // === FILTER MODE (Pour-Over Timer, Core Params & Schedule) ===
             FilterPourTimerHeroCard(
                 state = state,
                 schedule = resolvedPourSchedule,
@@ -669,6 +678,13 @@ fun BrewTrackerScreen(
                 onPrimaryAction = onPrimaryTimerAction,
                 onResetTimer = onResetTimer,
                 onUpdateTime = onUpdateTime,
+                onUpdateGrindSize = onUpdateGrindSize,
+                onStepGrindSize = onStepGrindSize,
+                onUpdateTemp = onUpdateTemp,
+                onUpdateDose = onUpdateDose,
+                onUpdateYield = onUpdateYield,
+                onUpdatePourCount = onUpdatePourCount,
+                onApplyRatio = onApplyRatio,
                 meticulousConnected = isMeticulousConnected,
                 meticulousLiveState = meticulousLiveState
             )
@@ -714,7 +730,13 @@ fun BrewTrackerScreen(
                 onStopTimer = onStopTimer,
                 onResetTimer = onResetTimer,
                 onUpdatePreInfusion = onUpdatePreInfusion,
-                onUpdateTime = onUpdateTime
+                onUpdateTime = onUpdateTime,
+                onUpdateGrindSize = onUpdateGrindSize,
+                onStepGrindSize = onStepGrindSize,
+                onUpdateTemp = onUpdateTemp,
+                onUpdateDose = onUpdateDose,
+                onUpdateYield = onUpdateYield,
+                onApplyRatio = onApplyRatio
             )
 
             state.pendingShotTelemetry?.let { pendingTelemetry ->
@@ -742,116 +764,6 @@ fun BrewTrackerScreen(
                 } else {
                     null
                 }
-            )
-        }
-
-        // Core Brew Variables (2x2 Tactile Stepper Grid)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            GrindStepperCard(
-                grindSize = state.grindSize,
-                onValueChange = onUpdateGrindSize,
-                onStep = onStepGrindSize,
-                modifier = Modifier.weight(1f)
-            )
-            NumericStepperCard(
-                label = strings.tempLabel,
-                valueText = BrewMath.formatTemp(state.temperatureCelsius),
-                onDecrement = { onUpdateTemp(state.temperatureCelsius - 0.5) },
-                onIncrement = { onUpdateTemp(state.temperatureCelsius + 0.5) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            NumericStepperCard(
-                label = strings.doseLabel,
-                valueText = BrewMath.formatGrams(state.doseGrams),
-                onDecrement = { onUpdateDose(state.doseGrams - 0.5) },
-                onIncrement = { onUpdateDose(state.doseGrams + 0.5) },
-                modifier = Modifier.weight(1f)
-            )
-            NumericStepperCard(
-                label = if (isFilter) strings.waterLabel else strings.yieldLabel,
-                valueText = BrewMath.formatGrams(state.yieldGrams),
-                onDecrement = { onUpdateYield(state.yieldGrams - if (isFilter) 10.0 else 1.0) },
-                onIncrement = { onUpdateYield(state.yieldGrams + if (isFilter) 10.0 else 1.0) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        if (isFilter) {
-            // Pour count stepper for Filter mode (default 5 pours per Joachim)
-            NumericStepperCard(
-                label = strings.poursLabel,
-                valueText = "${state.pourCount}",
-                onDecrement = { onUpdatePourCount(state.pourCount - 1) },
-                onIncrement = { onUpdatePourCount(state.pourCount + 1) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // Quick Ratio Presets Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = strings.ratioLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 4.dp)
-            )
-            val currentRatio = BrewMath.ratio(state.doseGrams, state.yieldGrams)
-            val ratioPresets = if (isFilter) {
-                listOf(
-                    15.0 to "1:15",
-                    16.0 to "1:16",
-                    (200.0 / 12.0) to "1:16.7 Substance",
-                    17.0 to "1:17",
-                    18.0 to "1:18"
-                )
-            } else {
-                listOf(
-                    1.5 to "1:1.5",
-                    2.0 to "1:2",
-                    2.5 to "1:2.5",
-                    2.7 to "1:2.7",
-                    3.0 to "1:3 Bloom",
-                    4.0 to "1:4 Conc."
-                )
-            }
-            ratioPresets.forEach { (target, label) ->
-                val isSelected = kotlin.math.abs(currentRatio - target) < if (isFilter) 0.25 else 0.08
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onApplyRatio(target) },
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                )
-            }
-        }
-
-        if (meticulousConfig.isEnabled) {
-            MeticulousLiveStrip(
-                config = meticulousConfig,
-                liveState = meticulousLiveState,
-                isFilterMode = isFilter,
-                isTimerRunning = state.isTimerRunning,
-                filterAutoStartArmed = if (isFilter) filterAutoStartArmed else false,
-                isLoading = isLoadingMeticulous,
-                onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
-                onOpenImport = onOpenMeticulousImport,
-                onTareScale = onTareMeticulousScale,
-                onApplyWeightToDose = onApplyMeasuredWeightToDose,
-                onToggleAutoStart = if (isFilter) onToggleFilterAutoStart else ({})
             )
         }
 
@@ -1346,14 +1258,6 @@ fun BrewTrackerScreen(
             onToggleDialedIn = onToggleDialedIn
         )
 
-        BrewLocationSelectorCard(
-            locationType = state.locationType,
-            locationName = state.locationName,
-            recentCoffeeShops = recentCoffeeShops,
-            onSelectLocationType = onSelectLocationType,
-            onUpdateLocationName = onUpdateLocationName
-        )
-
         // Notes Input with Quick-Insert Temperature Tags + Speech-to-Text Mic
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -1813,6 +1717,13 @@ private fun FilterPourTimerHeroCard(
     onPrimaryAction: () -> Unit,
     onResetTimer: () -> Unit,
     onUpdateTime: (Double) -> Unit,
+    onUpdateGrindSize: (String) -> Unit,
+    onStepGrindSize: (Double) -> Unit,
+    onUpdateTemp: (Double) -> Unit,
+    onUpdateDose: (Double) -> Unit,
+    onUpdateYield: (Double) -> Unit,
+    onUpdatePourCount: (Int) -> Unit,
+    onApplyRatio: (Double) -> Unit,
     meticulousConnected: Boolean = false,
     meticulousLiveState: MeticulousLiveState = MeticulousLiveState()
 ) {
@@ -2140,6 +2051,20 @@ private fun FilterPourTimerHeroCard(
                     SmallStepChip("+5s") { onUpdateTime(state.timeSeconds + 5.0) }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            BrewCoreParametersSection(
+                state = state,
+                isFilter = true,
+                onUpdateGrindSize = onUpdateGrindSize,
+                onStepGrindSize = onStepGrindSize,
+                onUpdateTemp = onUpdateTemp,
+                onUpdateDose = onUpdateDose,
+                onUpdateYield = onUpdateYield,
+                onUpdatePourCount = onUpdatePourCount,
+                onApplyRatio = onApplyRatio
+            )
         }
     }
 }
@@ -2214,7 +2139,13 @@ private fun ShotTimerHeroCard(
     onStopTimer: () -> Unit,
     onResetTimer: () -> Unit,
     onUpdatePreInfusion: (Double) -> Unit,
-    onUpdateTime: (Double) -> Unit
+    onUpdateTime: (Double) -> Unit,
+    onUpdateGrindSize: (String) -> Unit,
+    onStepGrindSize: (Double) -> Unit,
+    onUpdateTemp: (Double) -> Unit,
+    onUpdateDose: (Double) -> Unit,
+    onUpdateYield: (Double) -> Unit,
+    onApplyRatio: (Double) -> Unit
 ) {
     val strings = LocalStrings.current
     val ringTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -2224,7 +2155,7 @@ private fun ShotTimerHeroCard(
         inTargetWindow -> DialedInGreen
         else -> MaterialTheme.colorScheme.secondary
     }
-    val progress = (state.timeSeconds / state.ringScaleMaxSec).toFloat().coerceIn(0f, 1f)
+    val progress = (state.timeSeconds / 60.0).toFloat().coerceIn(0f, 1f)
     val flowRate = BrewMath.flowRateGramsPerSec(state.yieldGrams, state.timeSeconds)
 
     Card(
@@ -2252,7 +2183,7 @@ private fun ShotTimerHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Box(
-                    modifier = Modifier.size(124.dp),
+                    modifier = Modifier.size(120.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -2442,6 +2373,140 @@ private fun ShotTimerHeroCard(
                     SmallStepChip("+1s") { onUpdateTime(state.timeSeconds + 1.0) }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            BrewCoreParametersSection(
+                state = state,
+                isFilter = false,
+                onUpdateGrindSize = onUpdateGrindSize,
+                onStepGrindSize = onStepGrindSize,
+                onUpdateTemp = onUpdateTemp,
+                onUpdateDose = onUpdateDose,
+                onUpdateYield = onUpdateYield,
+                onUpdatePourCount = {},
+                onApplyRatio = onApplyRatio
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrewCoreParametersSection(
+    state: ActiveBrewState,
+    isFilter: Boolean,
+    onUpdateGrindSize: (String) -> Unit,
+    onStepGrindSize: (Double) -> Unit,
+    onUpdateTemp: (Double) -> Unit,
+    onUpdateDose: (Double) -> Unit,
+    onUpdateYield: (Double) -> Unit,
+    onUpdatePourCount: (Int) -> Unit,
+    onApplyRatio: (Double) -> Unit
+) {
+    val strings = LocalStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GrindStepperCard(
+                grindSize = state.grindSize,
+                onValueChange = onUpdateGrindSize,
+                onStep = onStepGrindSize,
+                modifier = Modifier.weight(1f)
+            )
+            NumericStepperCard(
+                label = strings.tempLabel,
+                valueText = BrewMath.formatTemp(state.temperatureCelsius),
+                onDecrement = { onUpdateTemp(state.temperatureCelsius - 0.5) },
+                onIncrement = { onUpdateTemp(state.temperatureCelsius + 0.5) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            NumericStepperCard(
+                label = strings.doseLabel,
+                valueText = BrewMath.formatGrams(state.doseGrams),
+                onDecrement = { onUpdateDose(state.doseGrams - 0.5) },
+                onIncrement = { onUpdateDose(state.doseGrams + 0.5) },
+                modifier = Modifier.weight(1f)
+            )
+            NumericStepperCard(
+                label = if (isFilter) strings.waterLabel else strings.yieldLabel,
+                valueText = BrewMath.formatGrams(state.yieldGrams),
+                onDecrement = { onUpdateYield(state.yieldGrams - if (isFilter) 10.0 else 1.0) },
+                onIncrement = { onUpdateYield(state.yieldGrams + if (isFilter) 10.0 else 1.0) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (isFilter) {
+            NumericStepperCard(
+                label = strings.poursLabel,
+                valueText = "${state.pourCount}",
+                onDecrement = { onUpdatePourCount(state.pourCount - 1) },
+                onIncrement = { onUpdatePourCount(state.pourCount + 1) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.ratioLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 2.dp)
+            )
+            val currentRatio = BrewMath.ratio(state.doseGrams, state.yieldGrams)
+            val ratioPresets = if (isFilter) {
+                listOf(
+                    15.0 to "1:15",
+                    16.0 to "1:16",
+                    (200.0 / 12.0) to "1:16.7",
+                    17.0 to "1:17",
+                    18.0 to "1:18"
+                )
+            } else {
+                listOf(
+                    1.5 to "1:1.5",
+                    2.0 to "1:2",
+                    2.5 to "1:2.5",
+                    2.7 to "1:2.7",
+                    3.0 to "1:3",
+                    4.0 to "1:4"
+                )
+            }
+            ratioPresets.forEach { (target, label) ->
+                val isSelected = kotlin.math.abs(currentRatio - target) < if (isFilter) 0.25 else 0.08
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)) else null,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onApplyRatio(target) }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -2472,20 +2537,17 @@ private fun NumericStepperCard(
     onIncrement: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    OutlinedCard(
+    Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
@@ -2499,30 +2561,30 @@ private fun NumericStepperCard(
             ) {
                 FilledIconButton(
                     onClick = onDecrement,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Filled.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(14.dp))
                 }
                 Text(
                     text = valueText,
-                    style = MaterialTheme.typography.titleLarge.copy(
+                    style = MaterialTheme.typography.titleMedium.copy(
                         fontFeatureSettings = "tnum"
                     ),
                     fontWeight = FontWeight.Bold
                 )
                 FilledIconButton(
                     onClick = onIncrement,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Increase $label", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Add, contentDescription = "Increase $label", modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -2538,20 +2600,17 @@ private fun GrindStepperCard(
 ) {
     val strings = LocalStrings.current
     val isNumeric = grindSize.toDoubleOrNull() != null
-    OutlinedCard(
+    Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = strings.grindLabel,
@@ -2566,13 +2625,13 @@ private fun GrindStepperCard(
                 FilledIconButton(
                     onClick = { onStep(-0.5) },
                     enabled = isNumeric,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Filled.Remove, contentDescription = "Finer grind", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Remove, contentDescription = "Finer grind", modifier = Modifier.size(14.dp))
                 }
 
                 BasicTextField(
@@ -2584,27 +2643,27 @@ private fun GrindStepperCard(
                         }
                     },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        fontSize = 20.sp
+                        fontSize = 17.sp
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.width(68.dp)
+                    modifier = Modifier.width(62.dp)
                 )
 
                 FilledIconButton(
                     onClick = { onStep(0.5) },
                     enabled = isNumeric,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Coarser grind", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Add, contentDescription = "Coarser grind", modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -2992,333 +3051,196 @@ private fun MeticulousLiveStrip(
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
     val statusDotColor by animateColorAsState(targetValue = targetStatusColor, label = "metStatusColor")
-    val cardBgColor by animateColorAsState(
+    val barBgColor by animateColorAsState(
         targetValue = if (isExtracting) {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        label = "metCardBg"
+        label = "metBarBg"
     )
     val canApplyDose = isConnected && !isExtracting && !isTimerRunning &&
         com.brewledger.app.meticulous.FilterScaleRecorder.isValidDoseWeight(liveState.weightGrams)
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBgColor),
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = barBgColor,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isConnected) statusDotColor.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant
+            color = if (isConnected) statusDotColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Header row: Meticulous M badge + status + primary action + import
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Tappable Meticulous M badge -> opens Import sheet (replaces Cloud button)
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenImport)
             ) {
-                Box(modifier = Modifier.size(36.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = if (isConnected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = MeticulousLogoIcon,
-                                contentDescription = "Meticulous",
-                                tint = if (isConnected) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isConnected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.fillMaxSize()
                 ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MeticulousLogoIcon,
+                            contentDescription = "Import Meticulous log",
+                            tint = if (isConnected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor)
+                )
+            }
+
+            when {
+                isExtracting -> {
                     Text(
-                        text = liveState.machineName.ifBlank { config.machineName.ifBlank { "Meticulous" } },
-                        style = MaterialTheme.typography.titleSmall,
+                        text = String.format(
+                            Locale.US,
+                            "%.1f bar · %.1f mL/s · %.1fg · %.0fs",
+                            liveState.pressureBar,
+                            liveState.flowMlPerSec,
+                            liveState.weightGrams,
+                            liveState.elapsedSeconds
+                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = when {
-                            isExtracting -> String.format(
-                                Locale.US,
-                                "%.1f bar • %.1f mL/s • %.1fg • %.0fs",
-                                liveState.pressureBar,
-                                liveState.flowMlPerSec,
-                                liveState.weightGrams,
-                                liveState.elapsedSeconds
-                            )
-                            isFilterMode && filterAutoStartArmed -> "Scale armed • Pour >1.5g to start"
-                            isConnected -> if (isFilterMode) "Connected scale ready" else "Connected • Ready"
-                            config.baseUrl.isBlank() -> "Set Wi-Fi IP in Beans & Gear"
-                            else -> "Offline"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (isExtracting) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
-                if (isFilterMode) {
-                    FilterChip(
-                        selected = filterAutoStartArmed,
-                        onClick = onToggleAutoStart,
-                        enabled = isConnected && !isTimerRunning,
-                        shape = RoundedCornerShape(12.dp),
-                        label = {
-                            Text(
-                                text = if (filterAutoStartArmed) "Armed" else "Auto",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    )
-                } else {
-                    FilledTonalButton(
-                        onClick = onPullLast,
-                        enabled = !isLoading && config.baseUrl.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                isConnected -> {
+                    // Tare icon (left of weight)
+                    IconButton(
+                        onClick = onTareScale,
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Sensors,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isLoading) "…" else "Pull Last",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            imageVector = Icons.Filled.ExposureZero,
+                            contentDescription = "Tare scale",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                }
 
-                FilledTonalIconButton(
-                    onClick = onOpenImport,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudDownload,
-                        contentDescription = "Import Meticulous log",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(17.dp)
+                    // Live weight (+ live flow in running filter)
+                    Text(
+                        text = String.format(Locale.US, "%.1fg", liveState.weightGrams),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
                     )
-                }
-            }
+                    if (isFilterMode && isTimerRunning) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f g/s", liveState.flowMlPerSec),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1
+                        )
+                    }
 
-            // Smooth nested live scale panel when connected & not actively pulling espresso
-            AnimatedVisibility(visible = isConnected && !isExtracting) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Check icon acting as -> Dose
+                    IconButton(
+                        onClick = onApplyWeightToDose,
+                        enabled = canApplyDose,
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "%.1fg", liveState.weightGrams),
-                                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (isFilterMode && isTimerRunning) {
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f g/s", liveState.flowMlPerSec),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.padding(bottom = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onTareScale,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Tare",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = onApplyWeightToDose,
-                            enabled = canApplyDose,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "→ Dose",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Apply weight to dose",
+                            tint = if (canApplyDose) DialedInGreen
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
+
+                    Spacer(Modifier.weight(1f))
                 }
-            }
-        }
-    }
-}
 
-@Composable
-private fun BrewLocationSelectorCard(
-    locationType: BrewLocationType,
-    locationName: String,
-    recentCoffeeShops: List<String>,
-    onSelectLocationType: (BrewLocationType) -> Unit,
-    onUpdateLocationName: (String) -> Unit
-) {
-    val strings = LocalStrings.current
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BrewLocationType.entries.forEach { type ->
-                    val selected = locationType == type
-                    val icon = when (type) {
-                        BrewLocationType.HOME -> HomeLogoIcon
-                        BrewLocationType.COFFEE_SHOP -> CoffeeShopLogoIcon
-                        BrewLocationType.METICULOUS -> MeticulousLogoIcon
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectLocationType(type) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = strings.locationTypeLabel(type),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        shape = RoundedCornerShape(12.dp),
+                else -> {
+                    Text(
+                        text = if (config.baseUrl.isBlank()) "Set IP in Beans & Gear" else "Offline",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            AnimatedVisibility(visible = locationType == BrewLocationType.COFFEE_SHOP) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = locationName,
-                        onValueChange = onUpdateLocationName,
-                        label = { Text(strings.coffeeShopNameLabel) },
-                        placeholder = { Text(strings.coffeeShopNamePlaceholder) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = CoffeeShopLogoIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+            if (isFilterMode) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (filterAutoStartArmed) {
+                        ExtractionUnderColor.copy(alpha = 0.18f)
+                    } else if (isConnected && !isTimerRunning) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = if (filterAutoStartArmed) {
+                        BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.6f))
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = isConnected && !isTimerRunning, onClick = onToggleAutoStart)
+                ) {
+                    Text(
+                        text = if (filterAutoStartArmed) "Ready for brew" else "Auto Start",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            filterAutoStartArmed -> ExtractionUnderColor
+                            isConnected && !isTimerRunning -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                         },
-                        trailingIcon = if (locationName.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { onUpdateLocationName("") }) {
-                                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        } else null,
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
-                    val matchingShops = remember(recentCoffeeShops, locationName) {
-                        val q = locationName.trim().lowercase(Locale.ROOT)
-                        recentCoffeeShops.filter {
-                            it.isNotBlank() && !it.equals(locationName.trim(), ignoreCase = true) &&
-                                (q.isEmpty() || it.lowercase(Locale.ROOT).contains(q))
-                        }.take(5)
-                    }
-                    if (matchingShops.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            matchingShops.forEach { shop ->
-                                AssistChip(
-                                    onClick = { onUpdateLocationName(shop) },
-                                    label = { Text(shop, style = MaterialTheme.typography.labelSmall) }
-                                )
-                            }
-                        }
-                    }
+                }
+            } else {
+                // Pull Last button without label (icon-only)
+                FilledTonalIconButton(
+                    onClick = onPullLast,
+                    enabled = !isLoading && config.baseUrl.isNotBlank(),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Sensors,
+                        contentDescription = "Pull last shot",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
