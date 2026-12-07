@@ -37,6 +37,9 @@ import com.brewledger.app.meticulous.MeticulousPourOverEntry
 import com.brewledger.app.meticulous.MeticulousShotMapper
 import com.brewledger.app.meticulous.ParsedMeticulousShot
 import com.brewledger.app.meticulous.ParsedPourOverSession
+import com.brewledger.app.backup.AppBackupSnapshot
+import com.brewledger.app.backup.LocalBackupManager
+import com.brewledger.app.sync.GoogleSheetsApiClient
 import com.brewledger.app.sync.SheetsSyncEngine
 import com.brewledger.app.sync.SyncConfigState
 import com.brewledger.app.sync.SyncConfigStore
@@ -149,7 +152,8 @@ class BrewLedgerViewModel(
     private val meticulousApiClient: MeticulousApiClient = MeticulousApiClient(),
     private val meticulousDiscovery: MeticulousNsdDiscovery? = null,
     private val meticulousMonitor: MeticulousLiveMonitor? = null,
-    private val brewModeStore: BrewModeStore? = null
+    private val brewModeStore: BrewModeStore? = null,
+    private val localBackupManager: LocalBackupManager? = null
 ) : ViewModel() {
 
     private fun defaultActiveBrewStateFor(mode: BrewMode): ActiveBrewState =
@@ -231,6 +235,15 @@ class BrewLedgerViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    private val _pendingRestoreBackup = MutableStateFlow<AppBackupSnapshot?>(null)
+    val pendingRestoreBackup: StateFlow<AppBackupSnapshot?> = _pendingRestoreBackup.asStateFlow()
+
+    private val _preferencesRestoredSignal = MutableStateFlow(0)
+    val preferencesRestoredSignal: StateFlow<Int> = _preferencesRestoredSignal.asStateFlow()
 
     val filteredBrews: StateFlow<List<BrewEntryEntity>> = combine(
         allBrews,
@@ -1234,11 +1247,17 @@ class BrewLedgerViewModel(
         _snackbarMessage.value = message
     }
 
-    fun triggerManualSync(showSnackbarOnSuccess: Boolean = true) {
+    fun triggerManualSync(
+        showSnackbarOnSuccess: Boolean = true,
+        skipDiscovery: Boolean = false
+    ) {
         val engine = syncEngine ?: return
         viewModelScope.launch {
-            when (val outcome = engine.sync(forceEvenIfDisabled = true)) {
+            when (val outcome = engine.sync(forceEvenIfDisabled = true, skipDiscovery = skipDiscovery)) {
                 is SyncOutcome.Success -> {
+                    if (outcome.stats.pulled > 0) {
+                        _preferencesRestoredSignal.update { it + 1 }
+                    }
                     if (showSnackbarOnSuccess) {
                         _snackbarMessage.value = "Google Sheets synced: ${outcome.stats.formatSummary()}"
                     }
@@ -1275,6 +1294,30 @@ class BrewLedgerViewModel(
         syncScheduler?.enqueueImmediateSync()
     }
 
+    fun linkExistingSpreadsheet(rawInput: String) {
+        val sheetId = GoogleSheetsApiClient.extractSpreadsheetIdFromInput(rawInput)
+        if (sheetId == null) {
+            _snackbarMessage.value = "Invalid Google Sheets URL or ID"
+            return
+        }
+        viewModelScope.launch {
+            repository.resetAllSyncMetadata()
+            syncConfigStore?.update {
+                it.copy(
+                    isAutoSyncEnabled = true,
+                    spreadsheetId = sheetId,
+                    spreadsheetUrl = "https://docs.google.com/spreadsheets/d/$sheetId",
+                    lastSyncedAtMillis = null,
+                    lastStateHashes = emptyMap(),
+                    syncStatus = SyncStatus.IDLE,
+                    lastErrorMessage = null
+                )
+            }
+            syncScheduler?.schedulePeriodicSync()
+            triggerManualSync(showSnackbarOnSuccess = true, skipDiscovery = true)
+        }
+    }
+
     fun recreateSpreadsheet() {
         viewModelScope.launch {
             repository.resetAllSyncMetadata()
@@ -1283,11 +1326,12 @@ class BrewLedgerViewModel(
                     spreadsheetId = null,
                     spreadsheetUrl = null,
                     spreadsheetTitle = null,
+                    lastStateHashes = emptyMap(),
                     syncStatus = SyncStatus.IDLE,
                     lastErrorMessage = null
                 )
             }
-            triggerManualSync(showSnackbarOnSuccess = true)
+            triggerManualSync(showSnackbarOnSuccess = true, skipDiscovery = true)
         }
     }
 
@@ -1297,6 +1341,114 @@ class BrewLedgerViewModel(
             repository.resetAllSyncMetadata()
             syncConfigStore?.clearConnection()
             _snackbarMessage.value = "Disconnected from Google Sheets (your spreadsheet remains in Drive)"
+        }
+    }
+
+    // ---- Local Backup (JSON & CSV) ----
+
+    fun showMessage(message: String) {
+        _snackbarMessage.value = message
+    }
+
+    fun exportBackupJson(appVersion: String, onReady: (String) -> Unit) {
+        val manager = localBackupManager ?: return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val payload = manager.exportJson(appVersion)
+                onReady(payload)
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.localizedMessage ?: "Failed to build JSON backup"
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun exportBrewsCsv(onReady: (String) -> Unit) {
+        val manager = localBackupManager ?: return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val csv = manager.exportBrewsCsv()
+                onReady(csv)
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.localizedMessage ?: "Failed to build brews CSV"
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun exportBeansCsv(onReady: (String) -> Unit) {
+        val manager = localBackupManager ?: return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val csv = manager.exportBeansCsv()
+                onReady(csv)
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.localizedMessage ?: "Failed to build beans CSV"
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun prepareJsonRestore(rawJson: String) {
+        val manager = localBackupManager ?: return
+        val result = manager.parseJsonBackup(rawJson)
+        result.onSuccess { snapshot ->
+            _pendingRestoreBackup.value = snapshot
+        }.onFailure { err ->
+            _snackbarMessage.value = err.message ?: "Invalid Cadence JSON backup file"
+        }
+    }
+
+    fun cancelJsonRestore() {
+        _pendingRestoreBackup.value = null
+    }
+
+    fun confirmJsonRestore(replaceExisting: Boolean) {
+        val manager = localBackupManager ?: return
+        val snapshot = _pendingRestoreBackup.value ?: return
+        _pendingRestoreBackup.value = null
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val stats = manager.restoreJsonBackup(snapshot, replaceExisting = replaceExisting)
+                if (stats.preferencesRestored) {
+                    _preferencesRestoredSignal.update { it + 1 }
+                }
+                val parts = buildList {
+                    add("${stats.brewsRestored} brews")
+                    add("${stats.beansRestored} beans")
+                    if (stats.telemetryRestored > 0) add("${stats.telemetryRestored} graphs")
+                    if (stats.profilesRestored > 0) add("${stats.profilesRestored} profiles")
+                }
+                _snackbarMessage.value = "Restored ${parts.joinToString(", ")}"
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.localizedMessage ?: "Failed to restore JSON backup"
+            } finally {
+                _isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun importBrewsCsv(rawCsv: String) {
+        val manager = localBackupManager ?: return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            try {
+                val result = manager.importBrewsCsv(rawCsv)
+                result.onSuccess { stats ->
+                    _snackbarMessage.value = "CSV imported: ${stats.brewsImported} added, ${stats.brewsUpdated} updated"
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Failed to import CSV"
+                }
+            } finally {
+                _isBackupBusy.value = false
+            }
         }
     }
 
@@ -1897,7 +2049,8 @@ class BrewLedgerViewModel(
         private val meticulousApiClient: MeticulousApiClient = MeticulousApiClient(),
         private val meticulousDiscovery: MeticulousNsdDiscovery? = null,
         private val meticulousMonitor: MeticulousLiveMonitor? = null,
-        private val brewModeStore: BrewModeStore? = null
+        private val brewModeStore: BrewModeStore? = null,
+        private val localBackupManager: LocalBackupManager? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1910,7 +2063,8 @@ class BrewLedgerViewModel(
                 meticulousApiClient = meticulousApiClient,
                 meticulousDiscovery = meticulousDiscovery,
                 meticulousMonitor = meticulousMonitor,
-                brewModeStore = brewModeStore
+                brewModeStore = brewModeStore,
+                localBackupManager = localBackupManager
             ) as T
         }
     }

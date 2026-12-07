@@ -13,7 +13,7 @@ A Material 3 Android app for tracking espresso and filter coffee dial-ins, inspi
 - **Past Brews (List & Timeline):** Trilingual search (`EN` / `FR` / `ZH`), bean/method filters, overall sensory score & diagnosis badges, `vs prev:` dial-in deltas, foldable days in Timeline view, and 1-tap recipe repeat.
 - **Beans & Gear Shelf:** Prefilled with multilingual **Substance Café** boutique coffees alongside custom beans, equipment & water chemistry, and a customizable Filter Pour Schedule editor.
 - **Barista Guide & Settings:** Taste adjustment compass, 1–5 sensory rubric, Substance Espresso & Filter methods, plus **English / Français / 中文** language switcher and built-in **GitHub Releases auto-updater**.
-- **Optional Google Sheets Sync:** Offline-first two-way sync to a 4-tab Dashboard workbook using `drive.file` scope.
+- **Optional Google Sheets Sync & Local Backup (JSON / CSV):** Offline-first two-way sync to a formatted Dashboard workbook using `drive.file` scope (auto-discovers your existing spreadsheet on a new phone and restores 100% of brews, beans, bag weights, shot graphs, equipment, shot profiles, pour schedule & settings), plus full local JSON backup/restore and Excel-compatible CSV export/import.
 
 ## Tech Stack
 - Kotlin, Jetpack Compose, Material 3, Room (SQLite)
@@ -22,7 +22,7 @@ A Material 3 Android app for tracking espresso and filter coffee dial-ins, inspi
 
 ## Google Sheets Sync Setup (for Device Builds)
 Cadence uses `AuthorizationClient` with `https://www.googleapis.com/auth/drive.file` (no client secrets in the APK):
-1. Enable **Google Sheets API** in [Google Cloud Console](https://console.cloud.google.com/).
+1. Enable **Google Sheets API** and **Google Drive API** in [Google Cloud Console](https://console.cloud.google.com/) (Drive API enables automatic discovery of your existing workbook when signing in on a new phone).
 2. Configure OAuth Consent Screen with `.../auth/drive.file` and add your account as a test user.
 3. Create an **Android OAuth 2.0 Client ID** for package `com.brewlog.app` with your keystore SHA-1 (`keytool -list -v -keystore app/debug.keystore -alias androiddebugkey -storepass android`).
 

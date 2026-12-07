@@ -29,7 +29,14 @@ data class CreatedSpreadsheet(
 data class SpreadsheetMetadata(
     val spreadsheetId: String,
     val title: String,
-    val sheetIdsByTitle: Map<String, Int>
+    val sheetIdsByTitle: Map<String, Int>,
+    val sheetColumnCountsByTitle: Map<String, Int> = emptyMap()
+)
+
+data class DiscoveredSpreadsheet(
+    val spreadsheetId: String,
+    val spreadsheetUrl: String,
+    val title: String
 )
 
 class AuthExpiredException(message: String) : Exception(message)
@@ -39,6 +46,11 @@ class TransientSyncException(message: String, cause: Throwable? = null) : Except
 interface SheetsApi {
     suspend fun createSpreadsheet(accessToken: String, createPayload: JsonObject): CreatedSpreadsheet
     suspend fun getSpreadsheetMetadata(accessToken: String, spreadsheetId: String): SpreadsheetMetadata
+    suspend fun findExistingSpreadsheet(
+        accessToken: String,
+        preferredTitle: String = BrewWorkbookBuilder.DEFAULT_TITLE
+    ): DiscoveredSpreadsheet? = null
+
     suspend fun batchGetValues(
         accessToken: String,
         spreadsheetId: String,
@@ -53,10 +65,11 @@ interface SheetsApi {
 }
 
 /**
- * Lightweight HTTPS-only Google Sheets API v4 REST client built on OkHttp + kotlinx.serialization.
+ * Lightweight HTTPS-only Google Sheets API v4 & Drive API v3 REST client built on OkHttp + kotlinx.serialization.
  */
 class GoogleSheetsApiClient(
     private val baseUrl: String = "https://sheets.googleapis.com",
+    private val driveBaseUrl: String = "https://www.googleapis.com",
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -66,6 +79,72 @@ class GoogleSheetsApiClient(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    override suspend fun findExistingSpreadsheet(
+        accessToken: String,
+        preferredTitle: String
+    ): DiscoveredSpreadsheet? = withContext(Dispatchers.IO) {
+        // Under the least-privilege `drive.file` scope, Drive API v3 returns ONLY files
+        // created or opened by this app for the signed-in Google account — enabling
+        // automatic discovery on a brand-new phone with just the same Google account.
+        val url = "$driveBaseUrl/drive/v3/files".toHttpUrl()
+            .newBuilder()
+            .addQueryParameter(
+                "q",
+                "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
+            )
+            .addQueryParameter("orderBy", "modifiedTime desc")
+            .addQueryParameter("pageSize", "15")
+            .addQueryParameter("fields", "files(id,name,webViewLink,modifiedTime)")
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        val responseJson = try {
+            executeForJson(request)
+        } catch (e: AuthExpiredException) {
+            // If Drive API isn't enabled on the GCP project (403 accessNotConfigured),
+            // do not block Sheets sync — gracefully fall back to creating or manual linking.
+            if (e.message?.contains("403") == true) {
+                return@withContext null
+            }
+            throw e
+        } catch (_: SpreadsheetNotFoundException) {
+            return@withContext null
+        } catch (_: TransientSyncException) {
+            return@withContext null
+        }
+
+        val files = responseJson["files"]?.jsonArray ?: return@withContext null
+        if (files.isEmpty()) return@withContext null
+
+        val candidates = files.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val link = obj["webViewLink"]?.jsonPrimitive?.contentOrNull
+                ?: "https://docs.google.com/spreadsheets/d/$id"
+            DiscoveredSpreadsheet(id, link, name.ifBlank { preferredTitle })
+        }
+
+        // Prefer exact title match first, then any spreadsheet created by Cadence that has the Brew Log tab
+        val ordered = candidates.sortedByDescending { it.title == preferredTitle }
+        for (candidate in ordered) {
+            val meta = try {
+                getSpreadsheetMetadata(accessToken, candidate.spreadsheetId)
+            } catch (_: Exception) {
+                null
+            }
+            if (meta != null && meta.sheetIdsByTitle.containsKey(SyncRowMapper.TAB_BREW_LOG)) {
+                return@withContext candidate.copy(title = meta.title)
+            }
+        }
+        null
+    }
 
     override suspend fun createSpreadsheet(
         accessToken: String,
@@ -96,7 +175,10 @@ class GoogleSheetsApiClient(
     ): SpreadsheetMetadata = withContext(Dispatchers.IO) {
         val url = "$baseUrl/v4/spreadsheets/$spreadsheetId".toHttpUrl()
             .newBuilder()
-            .addQueryParameter("fields", "spreadsheetId,properties.title,sheets.properties(sheetId,title)")
+            .addQueryParameter(
+                "fields",
+                "spreadsheetId,properties.title,sheets.properties(sheetId,title,gridProperties.columnCount)"
+            )
             .build()
         val request = Request.Builder()
             .url(url)
@@ -110,7 +192,8 @@ class GoogleSheetsApiClient(
         SpreadsheetMetadata(
             spreadsheetId = spreadsheetId,
             title = title,
-            sheetIdsByTitle = parseSheetIds(responseJson)
+            sheetIdsByTitle = parseSheetIds(responseJson),
+            sheetColumnCountsByTitle = parseSheetColumnCounts(responseJson)
         )
     }
 
@@ -209,5 +292,31 @@ class GoogleSheetsApiClient(
             map[title] = id
         }
         return map
+    }
+
+    private fun parseSheetColumnCounts(root: JsonObject): Map<String, Int> {
+        val sheets = root["sheets"]?.jsonArray ?: return emptyMap()
+        val map = LinkedHashMap<String, Int>()
+        sheets.forEach { sheetElem ->
+            val props = sheetElem.jsonObject["properties"]?.jsonObject ?: return@forEach
+            val title = props["title"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val colCount = props["gridProperties"]?.jsonObject?.get("columnCount")?.jsonPrimitive?.intOrNull
+                ?: return@forEach
+            map[title] = colCount
+        }
+        return map
+    }
+
+    companion object {
+        private val SHEET_URL_REGEX = Regex("/spreadsheets/d/([a-zA-Z0-9-_]+)")
+        private val RAW_ID_REGEX = Regex("^[a-zA-Z0-9-_]{20,80}$")
+
+        fun extractSpreadsheetIdFromInput(rawInput: String): String? {
+            val trimmed = rawInput.trim()
+            if (trimmed.isEmpty()) return null
+            SHEET_URL_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+            if (RAW_ID_REGEX.matches(trimmed)) return trimmed
+            return null
+        }
     }
 }

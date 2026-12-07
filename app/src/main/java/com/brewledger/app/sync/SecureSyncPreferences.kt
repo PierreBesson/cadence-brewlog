@@ -36,7 +36,8 @@ data class SyncConfigState(
     val lastSyncedAtMillis: Long? = null,
     val lastSyncSummary: String? = null,
     val syncStatus: SyncStatus = SyncStatus.DISABLED,
-    val lastErrorMessage: String? = null
+    val lastErrorMessage: String? = null,
+    val lastStateHashes: Map<String, String> = emptyMap()
 )
 
 interface SyncConfigStore {

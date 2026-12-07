@@ -2,6 +2,7 @@ package com.brewledger.app.sync
 
 import com.brewledger.app.data.BeanStorageState
 import com.brewledger.app.data.BrewEntryEntity
+import com.brewledger.app.data.BrewLocationType
 import com.brewledger.app.data.BrewMath
 import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.CoffeeBeanEntity
@@ -53,6 +54,22 @@ object SyncRowMapper {
     const val TAB_EXPLORER = "Dial-In Explorer"
     const val TAB_BREW_LOG = "Brew Log"
     const val TAB_BEANS_SHELF = "Beans Shelf"
+    const val TAB_APP_STATE = "Cadence State"
+
+    val APP_STATE_HEADERS = listOf(
+        "Type",
+        "Key",
+        "Updated At",
+        "Hash",
+        "Payload",
+        "Chunk 2",
+        "Chunk 3",
+        "Chunk 4",
+        "Chunk 5",
+        "Chunk 6",
+        "Chunk 7",
+        "Chunk 8"
+    )
 
     val BREW_HEADERS = listOf(
         "Date",
@@ -93,7 +110,16 @@ object SyncRowMapper {
         "Basket",
         "Water",
         "Sync ID",
-        "Bean Sync ID"
+        "Bean Sync ID",
+        // Extended full-fidelity columns (AN..AU) — appended so existing formulas stay intact
+        "Location Type",
+        "Location Name",
+        "Meticulous Shot ID",
+        "Has Shot Graph",
+        "Paper Filter",
+        "Puck Screen",
+        "Raw Shot Style",
+        "Created Epoch Ms"
     )
 
     val BEAN_HEADERS = listOf(
@@ -112,12 +138,32 @@ object SyncRowMapper {
         "Tasting Notes",
         "Comments",
         "Archived",
-        "Sync ID"
+        "Sync ID",
+        // Extended full-fidelity columns (Q..U) — appended so existing formulas stay intact
+        "On Shelf",
+        "Remaining (g)",
+        "Bag Weight (g)",
+        "Catalog Source",
+        "Substance Catalog"
     )
 
     const val BREW_COL_SYNC_ID = 37 // AL
     const val BREW_COL_BEAN_SYNC_ID = 38 // AM
+    const val BREW_COL_LOCATION_TYPE = 39 // AN
+    const val BREW_COL_LOCATION_NAME = 40 // AO
+    const val BREW_COL_METICULOUS_SHOT_ID = 41 // AP
+    const val BREW_COL_HAS_SHOT_GRAPH = 42 // AQ
+    const val BREW_COL_PAPER_FILTER = 43 // AR
+    const val BREW_COL_PUCK_SCREEN = 44 // AS
+    const val BREW_COL_RAW_SHOT_STYLE = 45 // AT
+    const val BREW_COL_CREATED_EPOCH_MS = 46 // AU
+
     const val BEAN_COL_SYNC_ID = 15 // P
+    const val BEAN_COL_ON_SHELF = 16 // Q
+    const val BEAN_COL_REMAINING_GRAMS = 17 // R
+    const val BEAN_COL_BAG_WEIGHT_GRAMS = 18 // S
+    const val BEAN_COL_CATALOG_SOURCE = 19 // T
+    const val BEAN_COL_IS_SUBSTANCE_CATALOG = 20 // U
 
     private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
@@ -131,10 +177,11 @@ object SyncRowMapper {
         val mode = BrewMode.fromNameOrDefault(entry.brewMethod)
         val isFilter = mode == BrewMode.FILTER
         val dateTime = Instant.ofEpochMilli(entry.createdAt).atZone(zoneId)
+        val builtInShotStyle = ShotStyle.entries.firstOrNull { it.name == entry.shotStyle }
         val styleOrDripper = if (isFilter) {
             entry.dripper.ifBlank { "Hario V60-01" }
         } else {
-            ShotStyle.fromNameOrDefault(entry.shotStyle).label
+            builtInShotStyle?.label ?: entry.shotStyle.ifBlank { ShotStyle.SUBSTANCE_BLOOMING.label }
         }
         val pressureOrPaper = if (isFilter) {
             entry.filterPaper.ifBlank { "CAFEC Abaca" }
@@ -184,7 +231,16 @@ object SyncRowMapper {
             SheetCell.Str(entry.basketSnapshot.trim()),
             SheetCell.Str(entry.waterSnapshot.trim()),
             SheetCell.Str(entry.syncUuid),
-            SheetCell.Str(beanSyncUuid)
+            SheetCell.Str(beanSyncUuid),
+            // Extended columns AN..AU
+            SheetCell.Str(BrewLocationType.fromNameOrDefault(entry.locationType).name),
+            SheetCell.Str(entry.locationName.trim()),
+            SheetCell.Str(entry.meticulousShotId.orEmpty().trim()),
+            SheetCell.Bool(entry.hasShotGraph),
+            SheetCell.Bool(entry.paperFilter),
+            SheetCell.Bool(entry.puckScreen),
+            SheetCell.Str(entry.shotStyle.trim()),
+            SheetCell.Str(entry.createdAt.toString())
         )
     }
 
@@ -240,11 +296,66 @@ object SyncRowMapper {
         val syncUuid = syncUuidRaw.ifEmpty { existingLocal?.syncUuid ?: UUID.randomUUID().toString() }
         val beanSyncUuid = row.cell(BREW_COL_BEAN_SYNC_ID).trim()
 
+        // Extended columns AN..AU (backwards-compatible with older 39-col rows)
+        val rawLocationType = row.cell(BREW_COL_LOCATION_TYPE).trim()
+        val locationType = if (rawLocationType.isNotEmpty()) {
+            BrewLocationType.fromNameOrDefault(rawLocationType).name
+        } else {
+            existingLocal?.locationType ?: BrewLocationType.HOME.name
+        }
+        val locationName = if (row.size > BREW_COL_LOCATION_NAME) {
+            row.cell(BREW_COL_LOCATION_NAME).trim()
+        } else {
+            existingLocal?.locationName.orEmpty()
+        }
+        val meticulousShotId = if (row.size > BREW_COL_METICULOUS_SHOT_ID) {
+            row.cell(BREW_COL_METICULOUS_SHOT_ID).trim().ifEmpty { null }
+        } else {
+            existingLocal?.meticulousShotId
+        }
+        val hasShotGraph = if (row.size > BREW_COL_HAS_SHOT_GRAPH && row.cell(BREW_COL_HAS_SHOT_GRAPH).isNotBlank()) {
+            parseBool(row.cell(BREW_COL_HAS_SHOT_GRAPH))
+        } else {
+            existingLocal?.hasShotGraph ?: false
+        }
+        val paperFilter = if (row.size > BREW_COL_PAPER_FILTER && row.cell(BREW_COL_PAPER_FILTER).isNotBlank()) {
+            parseBool(row.cell(BREW_COL_PAPER_FILTER))
+        } else {
+            existingLocal?.paperFilter ?: false
+        }
+        val puckScreen = if (row.size > BREW_COL_PUCK_SCREEN && row.cell(BREW_COL_PUCK_SCREEN).isNotBlank()) {
+            parseBool(row.cell(BREW_COL_PUCK_SCREEN))
+        } else {
+            existingLocal?.puckScreen ?: false
+        }
+        val rawShotStyle = row.cell(BREW_COL_RAW_SHOT_STYLE).trim()
+        val rawCreatedEpochMs = row.cell(BREW_COL_CREATED_EPOCH_MS).trim().toLongOrNull()
+
         val resolvedBean = beanBySyncUuid[beanSyncUuid]
             ?: beanByNameRoaster[coffeeName.lowercase(Locale.US) to roaster.lowercase(Locale.US)]
             ?: existingLocal?.coffeeBeanId?.let { id -> beanBySyncUuid.values.firstOrNull { it.id == id } }
 
-        val createdAt = parseDateTimeMillis(dateStr, timeStr, zoneId, existingLocal?.createdAt ?: nowMillis)
+        val fallbackCreatedAt = rawCreatedEpochMs ?: existingLocal?.createdAt ?: nowMillis
+        val createdAt = parseDateTimeMillis(dateStr, timeStr, zoneId, fallbackCreatedAt)
+
+        val resolvedShotStyle = when {
+            rawShotStyle.isNotEmpty() -> {
+                // If human edited column F to a different built-in style, honor the edit
+                if (!isFilter && styleOrDripper.isNotEmpty()) {
+                    val builtInFromRaw = ShotStyle.entries.firstOrNull { it.name == rawShotStyle }
+                    val expectedDisplay = builtInFromRaw?.label ?: rawShotStyle
+                    if (!styleOrDripper.equals(expectedDisplay, ignoreCase = true)) {
+                        parseShotStyle(styleOrDripper).name
+                    } else {
+                        rawShotStyle
+                    }
+                } else {
+                    rawShotStyle
+                }
+            }
+            isFilter -> existingLocal?.shotStyle ?: ShotStyle.SUBSTANCE_BLOOMING.name
+            else -> parseShotStyle(styleOrDripper).name
+        }
 
         return BrewEntryEntity(
             id = existingLocal?.id ?: 0L,
@@ -252,11 +363,7 @@ object SyncRowMapper {
             coffeeNameSnapshot = coffeeName.ifEmpty { existingLocal?.coffeeNameSnapshot ?: "House Coffee" },
             roasterSnapshot = roaster,
             brewMethod = mode.name,
-            shotStyle = if (isFilter) {
-                existingLocal?.shotStyle ?: ShotStyle.SUBSTANCE_BLOOMING.name
-            } else {
-                parseShotStyle(styleOrDripper).name
-            },
+            shotStyle = resolvedShotStyle,
             pressureProfile = if (isFilter) {
                 existingLocal?.pressureProfile ?: PressureProfile.BLOOMING.name
             } else {
@@ -273,8 +380,8 @@ object SyncRowMapper {
             preInfusionSeconds = round1(preInfusion),
             timeSeconds = round1(timeSeconds),
             temperatureCelsius = round1(tempC),
-            paperFilter = existingLocal?.paperFilter ?: false,
-            puckScreen = existingLocal?.puckScreen ?: false,
+            paperFilter = paperFilter,
+            puckScreen = puckScreen,
             frozenDose = frozenDose,
             puckPrepTags = puckPrep,
             extractionLevel = extraction.name,
@@ -298,7 +405,11 @@ object SyncRowMapper {
             updatedAt = nowMillis,
             lastSyncedAt = existingLocal?.lastSyncedAt,
             lastSyncedHash = existingLocal?.lastSyncedHash,
-            isDeleted = false
+            isDeleted = false,
+            meticulousShotId = meticulousShotId,
+            hasShotGraph = hasShotGraph,
+            locationType = locationType,
+            locationName = locationName
         )
     }
 
@@ -333,7 +444,13 @@ object SyncRowMapper {
             SheetCell.Str(bean.tastingNotes.trim()),
             SheetCell.Str(bean.comments.trim()),
             SheetCell.Bool(bean.isArchived),
-            SheetCell.Str(bean.syncUuid)
+            SheetCell.Str(bean.syncUuid),
+            // Extended columns Q..U
+            SheetCell.Bool(bean.isOnShelf),
+            bean.remainingGrams?.let { SheetCell.Num(round1(it)) } ?: SheetCell.Empty,
+            bean.bagWeightGrams?.let { SheetCell.Num(round1(it)) } ?: SheetCell.Empty,
+            SheetCell.Str(bean.catalogSource.trim()),
+            SheetCell.Bool(bean.isSubstanceCatalog)
         )
     }
 
@@ -352,6 +469,32 @@ object SyncRowMapper {
         val frozenDateMillis = parseDateOnlyMillis(row.cell(9).trim(), zoneId)
         val syncUuid = syncUuidRaw.ifEmpty { existingLocal?.syncUuid ?: UUID.randomUUID().toString() }
 
+        val isSubstanceCatalog = if (row.size > BEAN_COL_IS_SUBSTANCE_CATALOG && row.cell(BEAN_COL_IS_SUBSTANCE_CATALOG).isNotBlank()) {
+            parseBool(row.cell(BEAN_COL_IS_SUBSTANCE_CATALOG))
+        } else {
+            existingLocal?.isSubstanceCatalog ?: false
+        }
+        val isOnShelf = if (row.size > BEAN_COL_ON_SHELF && row.cell(BEAN_COL_ON_SHELF).isNotBlank()) {
+            parseBool(row.cell(BEAN_COL_ON_SHELF))
+        } else {
+            existingLocal?.isOnShelf ?: !isSubstanceCatalog
+        }
+        val remainingGrams = if (row.size > BEAN_COL_REMAINING_GRAMS) {
+            parseDouble(row.cell(BEAN_COL_REMAINING_GRAMS))?.let(::round1)
+        } else {
+            existingLocal?.remainingGrams
+        }
+        val bagWeightGrams = if (row.size > BEAN_COL_BAG_WEIGHT_GRAMS) {
+            parseDouble(row.cell(BEAN_COL_BAG_WEIGHT_GRAMS))?.let(::round1)
+        } else {
+            existingLocal?.bagWeightGrams
+        }
+        val catalogSource = if (row.size > BEAN_COL_CATALOG_SOURCE) {
+            row.cell(BEAN_COL_CATALOG_SOURCE).trim()
+        } else {
+            existingLocal?.catalogSource.orEmpty()
+        }
+
         return CoffeeBeanEntity(
             id = existingLocal?.id ?: 0L,
             name = name.ifEmpty { existingLocal?.name ?: "Untitled Coffee" },
@@ -366,7 +509,11 @@ object SyncRowMapper {
             frozenDateEpochMillis = frozenDateMillis,
             tastingNotes = row.cell(12).trim(),
             comments = row.cell(13).trim(),
-            isSubstanceCatalog = existingLocal?.isSubstanceCatalog ?: false,
+            isSubstanceCatalog = isSubstanceCatalog,
+            isOnShelf = isOnShelf,
+            remainingGrams = remainingGrams,
+            bagWeightGrams = bagWeightGrams,
+            catalogSource = catalogSource,
             isArchived = parseBool(row.cell(14)),
             createdAt = existingLocal?.createdAt ?: nowMillis,
             syncUuid = syncUuid,
@@ -393,7 +540,7 @@ object SyncRowMapper {
             entry.coffeeNameSnapshot.trim(),
             entry.roasterSnapshot.trim(),
             mode.name,
-            if (isFilter) entry.dripper.trim() else ShotStyle.fromNameOrDefault(entry.shotStyle).name,
+            if (isFilter) entry.dripper.trim() else entry.shotStyle.trim(),
             if (isFilter) entry.filterPaper.trim() else PressureProfile.fromNameOrDefault(entry.pressureProfile).name,
             DrinkType.fromNameOrDefault(entry.drinkType).name,
             MilkType.fromNameOrDefault(entry.milkType).name,
@@ -421,7 +568,13 @@ object SyncRowMapper {
             entry.machineSnapshot.trim(),
             entry.grinderSnapshot.trim(),
             entry.basketSnapshot.trim(),
-            entry.waterSnapshot.trim()
+            entry.waterSnapshot.trim(),
+            BrewLocationType.fromNameOrDefault(entry.locationType).name,
+            entry.locationName.trim(),
+            entry.meticulousShotId.orEmpty().trim(),
+            entry.hasShotGraph.toString(),
+            entry.paperFilter.toString(),
+            entry.puckScreen.toString()
         ).joinToString("|")
         return sha256(canonical)
     }
@@ -449,7 +602,12 @@ object SyncRowMapper {
             frozenDate,
             bean.tastingNotes.trim(),
             bean.comments.trim(),
-            bean.isArchived.toString()
+            bean.isArchived.toString(),
+            bean.isOnShelf.toString(),
+            bean.remainingGrams?.let { formatNum(round1(it)) }.orEmpty(),
+            bean.bagWeightGrams?.let { formatNum(round1(it)) }.orEmpty(),
+            bean.catalogSource.trim(),
+            bean.isSubstanceCatalog.toString()
         ).joinToString("|")
         return sha256(canonical)
     }

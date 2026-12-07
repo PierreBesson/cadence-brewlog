@@ -90,6 +90,7 @@ fun BaristaGuideScreen(
     updateState: AppUpdateUiState,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
+    onOpenBackupSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -358,6 +359,34 @@ fun BaristaGuideScreen(
                                         strings.downloadAndInstallCta
                                     } else {
                                         strings.checkForUpdatesCta
+                                    }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Backup & Export (JSON / CSV / Google Sheets)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = when (currentLanguage) {
+                                    AppLanguage.FRENCH -> "Sauvegarde & Export"
+                                    AppLanguage.CHINESE -> "备份与导出"
+                                    AppLanguage.ENGLISH -> "Backup & Export"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            OutlinedButton(
+                                onClick = onOpenBackupSheet,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = when (currentLanguage) {
+                                        AppLanguage.FRENCH -> "Google Sheets, JSON & CSV"
+                                        AppLanguage.CHINESE -> "Google Sheets、JSON 与 CSV"
+                                        AppLanguage.ENGLISH -> "Google Sheets, JSON & CSV"
                                     }
                                 )
                             }

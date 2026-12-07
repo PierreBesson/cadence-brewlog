@@ -23,12 +23,14 @@ class BrewRepository(
     ) { brews, beans -> brews + beans }
 
     suspend fun saveShotProfile(profile: ShotProfileEntity): Long {
-        return if (profile.id == 0L) {
+        val id = if (profile.id == 0L) {
             shotProfileDao.insert(profile)
         } else {
             shotProfileDao.update(profile)
             profile.id
         }
+        onDataMutated()
+        return id
     }
 
     suspend fun upsertMeticulousProfile(profile: ShotProfileEntity): ShotProfileEntity {
@@ -36,7 +38,7 @@ class BrewRepository(
             ?.takeIf { it.isNotBlank() }
             ?.let { shotProfileDao.getByMeticulousProfileId(it) }
             ?: shotProfileDao.getByName(profile.name)
-        return if (existing != null) {
+        val result = if (existing != null) {
             val merged = existing.copy(
                 name = profile.name,
                 description = profile.description.ifBlank { existing.description },
@@ -54,16 +56,20 @@ class BrewRepository(
             val id = shotProfileDao.insert(profile)
             profile.copy(id = id)
         }
+        onDataMutated()
+        return result
     }
 
     suspend fun deleteShotProfile(profile: ShotProfileEntity) {
         shotProfileDao.delete(profile)
+        onDataMutated()
     }
 
     suspend fun reorderShotProfiles(orderedIds: List<Long>) {
         orderedIds.forEachIndexed { index, id ->
             shotProfileDao.updateSortOrder(id, index)
         }
+        onDataMutated()
     }
 
     suspend fun saveBean(bean: CoffeeBeanEntity): Long {
@@ -88,12 +94,14 @@ class BrewRepository(
     }
 
     suspend fun saveEquipment(profile: EquipmentProfileEntity): Long {
-        return if (profile.id == 0L) {
+        val id = if (profile.id == 0L) {
             equipmentDao.insert(profile)
         } else {
             equipmentDao.update(profile)
             profile.id
         }
+        onDataMutated()
+        return id
     }
 
     suspend fun logBrew(entry: BrewEntryEntity): Long {

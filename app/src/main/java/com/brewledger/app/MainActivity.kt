@@ -153,7 +153,8 @@ class MainActivity : ComponentActivity() {
                             meticulousApiClient = app.meticulousApiClient,
                             meticulousDiscovery = app.meticulousNsdDiscovery,
                             meticulousMonitor = app.meticulousLiveMonitor,
-                            brewModeStore = app.brewModePreferences
+                            brewModeStore = app.brewModePreferences,
+                            localBackupManager = app.localBackupManager
                         )
                     )
                     BrewLedgerApp(
@@ -187,6 +188,11 @@ class MainActivity : ComponentActivity() {
                         onSelectLanguage = { selected ->
                             appLanguage = selected
                             app.languagePreferences.save(selected)
+                        },
+                        onReloadPreferences = {
+                            appLanguage = app.languagePreferences.load()
+                            alertSettings = app.alertPreferences.load()
+                            customPourSchedule = app.pourSchedulePreferences.loadCustomSchedule()
                         },
                         isDarkTheme = useDarkTheme,
                         onToggleTheme = { darkThemeOverride = !useDarkTheme }
@@ -226,6 +232,7 @@ fun BrewLedgerApp(
     onResetPourSchedule: () -> Unit,
     currentLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onReloadPreferences: () -> Unit,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit
 ) {
@@ -327,6 +334,9 @@ fun BrewLedgerApp(
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val syncConfig by viewModel.syncConfig.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
+    val pendingRestoreBackup by viewModel.pendingRestoreBackup.collectAsStateWithLifecycle()
+    val preferencesRestoredSignal by viewModel.preferencesRestoredSignal.collectAsStateWithLifecycle()
     val meticulousConfig by viewModel.meticulousConfig.collectAsStateWithLifecycle()
     val meticulousLiveState by viewModel.meticulousLiveState.collectAsStateWithLifecycle()
     val discoveredMachines by viewModel.discoveredMachines.collectAsStateWithLifecycle()
@@ -338,6 +348,117 @@ fun BrewLedgerApp(
     val isLoadingMeticulous by viewModel.isLoadingMeticulous.collectAsStateWithLifecycle()
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
     var showMeticulousImportSheet by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(preferencesRestoredSignal) {
+        if (preferencesRestoredSignal > 0) {
+            onReloadPreferences()
+            tipVersion += 1
+        }
+    }
+
+    fun backupDateStamp(): String =
+        java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE)
+
+    val createJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupJson(BuildConfig.VERSION_NAME) { payload ->
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    }
+                    viewModel.showMessage(
+                        if (currentLanguage == AppLanguage.FRENCH) "Sauvegarde JSON enregistrée"
+                        else if (currentLanguage == AppLanguage.CHINESE) "JSON 备份已保存"
+                        else "JSON backup saved"
+                    )
+                } catch (e: Exception) {
+                    viewModel.showMessage("Failed to save JSON backup: ${e.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    val openJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val rawText = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                if (!rawText.isNullOrBlank()) {
+                    viewModel.prepareJsonRestore(rawText)
+                } else {
+                    viewModel.showMessage("Selected backup file was empty.")
+                }
+            } catch (e: Exception) {
+                viewModel.showMessage("Failed to read JSON backup: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    val createBrewsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBrewsCsv { csv ->
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    }
+                    viewModel.showMessage(
+                        if (currentLanguage == AppLanguage.FRENCH) "Journal CSV enregistré"
+                        else if (currentLanguage == AppLanguage.CHINESE) "冲煮记录 CSV 已保存"
+                        else "Brews CSV exported"
+                    )
+                } catch (e: Exception) {
+                    viewModel.showMessage("Failed to export brews CSV: ${e.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    val createBeansCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBeansCsv { csv ->
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    }
+                    viewModel.showMessage(
+                        if (currentLanguage == AppLanguage.FRENCH) "Liste des cafés CSV enregistrée"
+                        else if (currentLanguage == AppLanguage.CHINESE) "咖啡豆 CSV 已保存"
+                        else "Beans CSV exported"
+                    )
+                } catch (e: Exception) {
+                    viewModel.showMessage("Failed to export beans CSV: ${e.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    val openBrewsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val rawText = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                if (!rawText.isNullOrBlank()) {
+                    viewModel.importBrewsCsv(rawText)
+                } else {
+                    viewModel.showMessage("Selected CSV file was empty.")
+                }
+            } catch (e: Exception) {
+                viewModel.showMessage("Failed to read CSV file: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
 
     val shotFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -449,6 +570,8 @@ fun BrewLedgerApp(
         GoogleSyncSheet(
             syncConfig = syncConfig,
             pendingSyncCount = pendingSyncCount,
+            isBackupBusy = isBackupBusy,
+            pendingRestoreBackup = pendingRestoreBackup,
             onDismiss = { showSyncSheet = false },
             onToggleAutoSync = { enabled ->
                 if (enabled) startGoogleAuthFlow() else viewModel.disableAutoSync()
@@ -456,6 +579,7 @@ fun BrewLedgerApp(
             onSyncNow = { viewModel.triggerManualSync(showSnackbarOnSuccess = true) },
             onReconnect = { startGoogleAuthFlow() },
             onRecreateSpreadsheet = { viewModel.recreateSpreadsheet() },
+            onLinkExistingSpreadsheet = { rawInput -> viewModel.linkExistingSpreadsheet(rawInput) },
             onOpenSpreadsheet = { url ->
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -463,7 +587,26 @@ fun BrewLedgerApp(
                     viewModel.reportSyncError("No browser or Google Sheets app found to open link.")
                 }
             },
-            onDisconnect = { viewModel.disconnectGoogleSheets() }
+            onDisconnect = { viewModel.disconnectGoogleSheets() },
+            onExportJson = {
+                createJsonBackupLauncher.launch("cadence-backup-${backupDateStamp()}.json")
+            },
+            onImportJson = {
+                openJsonBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onConfirmRestoreJson = { replaceExisting ->
+                viewModel.confirmJsonRestore(replaceExisting)
+            },
+            onCancelRestoreJson = { viewModel.cancelJsonRestore() },
+            onExportBrewsCsv = {
+                createBrewsCsvLauncher.launch("cadence-brews-${backupDateStamp()}.csv")
+            },
+            onExportBeansCsv = {
+                createBeansCsvLauncher.launch("cadence-beans-${backupDateStamp()}.csv")
+            },
+            onImportBrewsCsv = {
+                openBrewsCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+            }
         )
     }
 
@@ -937,6 +1080,7 @@ fun BrewLedgerApp(
                 updateState = updateState,
                 onCheckForUpdates = { checkForUpdates(silent = false) },
                 onOpenUpdateDialog = { showUpdateDialog = true },
+                onOpenBackupSheet = { showSyncSheet = true },
                 modifier = Modifier.padding(innerPadding)
             )
         }

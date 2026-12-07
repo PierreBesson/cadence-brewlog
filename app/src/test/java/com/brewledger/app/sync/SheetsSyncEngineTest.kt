@@ -35,7 +35,7 @@ class SheetsSyncEngineTest {
 
         // Untouched catalog bean should NOT be pushed; custom bean + brewed catalog bean SHOULD
         val untouchedCatalog = CoffeeBeanEntity(
-            id = 1L, name = "Catalog Untouched", isSubstanceCatalog = true,
+            id = 1L, name = "Catalog Untouched", isSubstanceCatalog = true, isOnShelf = false,
             createdAt = 1000L, updatedAt = 1000L, syncUuid = "bean-cat-1"
         )
         val customBean = CoffeeBeanEntity(
@@ -262,6 +262,192 @@ class SheetsSyncEngineTest {
         assertEquals(SyncStatus.SPREADSHEET_MISSING, configStore.state.value.syncStatus)
     }
 
+    @Test
+    fun newPhoneWithSameGoogleAccount_autoDiscoversSheetAndRestores100PercentWithoutDuplicates() = runTest {
+        val sharedCloudApi = FakeSheetsApi()
+
+        // ---- PHONE A (Old Phone) ----
+        val beanDaoA = FakeCoffeeBeanDao()
+        val brewDaoA = FakeBrewEntryDao()
+        val equipDaoA = FakeEquipmentDao()
+        val profileDaoA = FakeShotProfileDao()
+        val telemetryDaoA = FakeShotTelemetryDao()
+        val prefsA = FakePreferencesBackupAdapter(
+            com.brewledger.app.backup.PreferencesBackupDto(
+                languageCode = "fr",
+                lastBrewMode = com.brewledger.app.data.BrewMode.FILTER.name,
+                alertSoundEnabled = false,
+                alertVoiceEnabled = true,
+                alertHapticEnabled = true,
+                customPourSchedule = listOf(
+                    com.brewledger.app.data.SavedPourStep(0, 40, "Bloom"),
+                    com.brewledger.app.data.SavedPourStep(45, 220, "Main pour")
+                ),
+                nextDialInTips = listOf(
+                    com.brewledger.app.backup.NextDialInTipBackupDto(
+                        beanSyncUuid = "bean-sub-1",
+                        brewMode = com.brewledger.app.data.BrewMode.ESPRESSO.name,
+                        diagnosisKey = "SOUR_FAST",
+                        summaryText = "Grind 0.5 finer next time",
+                        suggestedGrind = "16.5"
+                    )
+                )
+            )
+        )
+        val configA = InMemorySyncConfigStore(SyncConfigState(isAutoSyncEnabled = true))
+
+        val subBeanA = CoffeeBeanEntity(
+            id = 1L, name = "Ethiopia Bedaye", roaster = "Substance Café",
+            isSubstanceCatalog = true, isOnShelf = true, remainingGrams = 140.0, bagWeightGrams = 200.0,
+            catalogSource = "Substance Café", syncUuid = "bean-sub-1", createdAt = 1000L, updatedAt = 2000L
+        )
+        val customBeanA = CoffeeBeanEntity(
+            id = 2L, name = "Panama Esmeralda", roaster = "Tanat",
+            isSubstanceCatalog = false, isOnShelf = true, remainingGrams = 85.5, bagWeightGrams = 100.0,
+            syncUuid = "bean-custom-2", createdAt = 1500L, updatedAt = 1500L
+        )
+        beanDaoA.insert(subBeanA)
+        beanDaoA.insert(customBeanA)
+
+        val brewA = BrewEntryEntity(
+            id = 10L, coffeeBeanId = 1L, coffeeNameSnapshot = "Ethiopia Bedaye", roasterSnapshot = "Substance Café",
+            shotStyle = "CUSTOM_LEVER_BLOOM", grindSize = "17.0", doseGrams = 20.0, yieldGrams = 54.0,
+            timeSeconds = 29.0, paperFilter = true, puckScreen = true,
+            locationType = com.brewledger.app.data.BrewLocationType.METICULOUS.name,
+            locationName = "Home Bar", meticulousShotId = "met-shot-42", hasShotGraph = true,
+            createdAt = 1_760_000_045_123L, syncUuid = "brew-uuid-10"
+        )
+        brewDaoA.insert(brewA)
+        telemetryDaoA.upsert(
+            com.brewledger.app.data.ShotTelemetryEntity(
+                brewEntryId = 10L,
+                meticulousShotId = "met-shot-42",
+                profileName = "Substance Lever",
+                samplesJson = """[{"t":0.0,"p":2.0,"f":1.5,"w":0.0},{"t":10.0,"p":6.5,"f":2.1,"w":22.5}]""",
+                peakPressureBar = 6.5
+            )
+        )
+        equipDaoA.insert(
+            com.brewledger.app.data.EquipmentProfileEntity(
+                id = 1L, name = "Atelier", machine = "Meticulous Espresso", grinder = "Lagom P64",
+                basket = "20g Weber Unibasket", waterProfile = "Volvic + Lotus", waterTdsPpm = 55
+            )
+        )
+        profileDaoA.insert(
+            com.brewledger.app.data.ShotProfileEntity(
+                id = 1L, profileKey = "CUSTOM_LEVER_BLOOM", name = "Custom Lever Bloom",
+                defaultRatio = 2.7, defaultPreInfusionSec = 18.0, sortOrder = 0,
+                meticulousProfileId = "met-prof-1"
+            )
+        )
+
+        val engineA = SheetsSyncEngine(
+            beanDao = beanDaoA,
+            brewDao = brewDaoA,
+            configStore = configA,
+            tokenProvider = FakeTokenProvider(GoogleAuthResult.Authorized("token-A")),
+            sheetsApi = sharedCloudApi,
+            equipmentDao = equipDaoA,
+            shotProfileDao = profileDaoA,
+            shotTelemetryDao = telemetryDaoA,
+            preferencesAdapter = prefsA,
+            clockMillis = { 100_000L },
+            zoneId = utc
+        )
+        val syncA = engineA.sync()
+        assertTrue(syncA is SyncOutcome.Success)
+        assertEquals(1, sharedCloudApi.createCount)
+
+        // ---- PHONE B (Brand-New Phone with same Google account, fresh seeded DB, empty SyncConfig) ----
+        val beanDaoB = FakeCoffeeBeanDao()
+        val brewDaoB = FakeBrewEntryDao()
+        val equipDaoB = FakeEquipmentDao()
+        val profileDaoB = FakeShotProfileDao()
+        val telemetryDaoB = FakeShotTelemetryDao()
+        val prefsB = FakePreferencesBackupAdapter(com.brewledger.app.backup.PreferencesBackupDto())
+        val configB = InMemorySyncConfigStore(SyncConfigState(isAutoSyncEnabled = true)) // spreadsheetId == null!
+
+        // Simulate fresh app install seeding defaults + Substance catalog with a DIFFERENT random UUID
+        beanDaoB.insert(
+            CoffeeBeanEntity(
+                id = 1L, name = "Ethiopia Bedaye", roaster = "Substance Café",
+                isSubstanceCatalog = true, isOnShelf = false, catalogSource = "Substance Café",
+                syncUuid = "fresh-random-uuid-phone-b", createdAt = 200_000L, updatedAt = 200_000L
+            )
+        )
+        equipDaoB.insert(com.brewledger.app.data.EquipmentProfileEntity(id = 1L, name = "Home Espresso Bar", machine = "Default"))
+        profileDaoB.insert(com.brewledger.app.data.ShotProfileEntity(id = 1L, profileKey = "SUBSTANCE_BLOOMING", name = "Default", isBuiltIn = true))
+
+        val engineB = SheetsSyncEngine(
+            beanDao = beanDaoB,
+            brewDao = brewDaoB,
+            configStore = configB,
+            tokenProvider = FakeTokenProvider(GoogleAuthResult.Authorized("token-B")),
+            sheetsApi = sharedCloudApi,
+            equipmentDao = equipDaoB,
+            shotProfileDao = profileDaoB,
+            shotTelemetryDao = telemetryDaoB,
+            preferencesAdapter = prefsB,
+            clockMillis = { 250_000L },
+            zoneId = utc
+        )
+
+        val syncB = engineB.sync()
+        assertTrue(syncB is SyncOutcome.Success)
+        // MUST discover Phone A's spreadsheet — MUST NOT create a second spreadsheet!
+        assertEquals(1, sharedCloudApi.createCount)
+        assertEquals(configA.state.value.spreadsheetId, configB.state.value.spreadsheetId)
+
+        // Verify 100% restoration on Phone B:
+        // 1) Beans: zero duplicate Substance catalog beans, bag weights & shelf status restored
+        val beansB = beanDaoB.getAllBeansIncludingDeleted()
+        assertEquals(2, beansB.size)
+        val restoredSub = beansB.first { it.name == "Ethiopia Bedaye" }
+        assertEquals("bean-sub-1", restoredSub.syncUuid)
+        assertTrue(restoredSub.isOnShelf)
+        assertEquals(140.0, restoredSub.remainingGrams!!, 0.01)
+        assertEquals(200.0, restoredSub.bagWeightGrams!!, 0.01)
+
+        // 2) Brews: all extended fields + FK coffeeBeanId + exact createdAt preserved
+        val brewsB = brewDaoB.getAllBrewsIncludingDeleted()
+        assertEquals(1, brewsB.size)
+        val restoredBrew = brewsB.first()
+        assertEquals(restoredSub.id, restoredBrew.coffeeBeanId)
+        assertEquals("CUSTOM_LEVER_BLOOM", restoredBrew.shotStyle)
+        assertEquals(com.brewledger.app.data.BrewLocationType.METICULOUS.name, restoredBrew.locationType)
+        assertEquals("Home Bar", restoredBrew.locationName)
+        assertEquals("met-shot-42", restoredBrew.meticulousShotId)
+        assertTrue(restoredBrew.hasShotGraph)
+        assertTrue(restoredBrew.paperFilter)
+        assertTrue(restoredBrew.puckScreen)
+        assertEquals(1_760_000_045_123L, restoredBrew.createdAt)
+
+        // 3) Shot telemetry graph restored and linked to Phone B's brewEntryId
+        val telemetryB = telemetryDaoB.getByBrewId(restoredBrew.id)
+        assertNotNull(telemetryB)
+        assertEquals("Substance Lever", telemetryB!!.profileName)
+        assertEquals(6.5, telemetryB.peakPressureBar!!, 0.01)
+        assertTrue(telemetryB.samplesJson.contains("22.5"))
+
+        // 4) Equipment restored (overwriting fresh default)
+        val equipB = equipDaoB.getAllEquipment()
+        assertEquals(1, equipB.size)
+        assertEquals("Meticulous Espresso", equipB.first().machine)
+        assertEquals("Lagom P64", equipB.first().grinder)
+        assertEquals(55, equipB.first().waterTdsPpm)
+
+        // 5) Shot profiles restored
+        val profilesB = profileDaoB.getAllProfiles()
+        assertEquals(1, profilesB.size)
+        assertEquals("CUSTOM_LEVER_BLOOM", profilesB.first().profileKey)
+        assertEquals("met-prof-1", profilesB.first().meticulousProfileId)
+
+        // 6) Preferences restored (language, pour schedule, dial-in tips linked to Phone B's bean ID!)
+        assertEquals("fr", prefsB.current.languageCode)
+        assertEquals(2, prefsB.current.customPourSchedule?.size)
+        assertEquals(1, prefsB.restoredTipsByBeanId[restoredSub.id]?.size)
+    }
+
     // ---- Test Fakes ----
 
     private class InMemorySyncConfigStore(initial: SyncConfigState) : SyncConfigStore {
@@ -281,22 +467,40 @@ class SheetsSyncEngineTest {
 
     private class FakeSheetsApi : SheetsApi {
         var createCount = 0
+        var lastCreatedId: String? = null
         var nextError: Exception? = null
         val beanRows = mutableListOf<MutableList<String>>()
         val brewRows = mutableListOf<MutableList<String>>()
+        val stateRows = mutableListOf<MutableList<String>>()
+
+        override suspend fun findExistingSpreadsheet(
+            accessToken: String,
+            preferredTitle: String
+        ): DiscoveredSpreadsheet? {
+            nextError?.let { throw it }
+            val id = lastCreatedId ?: return null
+            return DiscoveredSpreadsheet(
+                spreadsheetId = id,
+                spreadsheetUrl = "https://docs.google.com/spreadsheets/d/$id",
+                title = preferredTitle
+            )
+        }
 
         override suspend fun createSpreadsheet(accessToken: String, createPayload: JsonObject): CreatedSpreadsheet {
             nextError?.let { throw it }
             createCount++
+            val id = "fake-sheet-$createCount"
+            lastCreatedId = id
             return CreatedSpreadsheet(
-                spreadsheetId = "fake-sheet-$createCount",
-                spreadsheetUrl = "https://docs.google.com/spreadsheets/d/fake-sheet-$createCount",
+                spreadsheetId = id,
+                spreadsheetUrl = "https://docs.google.com/spreadsheets/d/$id",
                 title = BrewWorkbookBuilder.DEFAULT_TITLE,
                 sheetIdsByTitle = mapOf(
                     SyncRowMapper.TAB_DASHBOARD to BrewWorkbookBuilder.SHEET_ID_DASHBOARD,
                     SyncRowMapper.TAB_EXPLORER to BrewWorkbookBuilder.SHEET_ID_EXPLORER,
                     SyncRowMapper.TAB_BREW_LOG to BrewWorkbookBuilder.SHEET_ID_BREW_LOG,
-                    SyncRowMapper.TAB_BEANS_SHELF to BrewWorkbookBuilder.SHEET_ID_BEANS_SHELF
+                    SyncRowMapper.TAB_BEANS_SHELF to BrewWorkbookBuilder.SHEET_ID_BEANS_SHELF,
+                    SyncRowMapper.TAB_APP_STATE to BrewWorkbookBuilder.SHEET_ID_APP_STATE
                 )
             )
         }
@@ -310,7 +514,13 @@ class SheetsSyncEngineTest {
                     SyncRowMapper.TAB_DASHBOARD to BrewWorkbookBuilder.SHEET_ID_DASHBOARD,
                     SyncRowMapper.TAB_EXPLORER to BrewWorkbookBuilder.SHEET_ID_EXPLORER,
                     SyncRowMapper.TAB_BREW_LOG to BrewWorkbookBuilder.SHEET_ID_BREW_LOG,
-                    SyncRowMapper.TAB_BEANS_SHELF to BrewWorkbookBuilder.SHEET_ID_BEANS_SHELF
+                    SyncRowMapper.TAB_BEANS_SHELF to BrewWorkbookBuilder.SHEET_ID_BEANS_SHELF,
+                    SyncRowMapper.TAB_APP_STATE to BrewWorkbookBuilder.SHEET_ID_APP_STATE
+                ),
+                sheetColumnCountsByTitle = mapOf(
+                    SyncRowMapper.TAB_BREW_LOG to SyncRowMapper.BREW_HEADERS.size,
+                    SyncRowMapper.TAB_BEANS_SHELF to SyncRowMapper.BEAN_HEADERS.size,
+                    SyncRowMapper.TAB_APP_STATE to SyncRowMapper.APP_STATE_HEADERS.size
                 )
             )
         }
@@ -326,6 +536,7 @@ class SheetsSyncEngineTest {
                 result[range] = when {
                     range.contains(SyncRowMapper.TAB_BEANS_SHELF) -> beanRows.map { it.toList() }
                     range.contains(SyncRowMapper.TAB_BREW_LOG) -> brewRows.map { it.toList() }
+                    range.contains(SyncRowMapper.TAB_APP_STATE) -> stateRows.map { it.toList() }
                     else -> emptyList()
                 }
             }
@@ -378,6 +589,7 @@ class SheetsSyncEngineTest {
         private fun targetList(sheetId: Int): MutableList<MutableList<String>>? = when (sheetId) {
             BrewWorkbookBuilder.SHEET_ID_BEANS_SHELF -> beanRows
             BrewWorkbookBuilder.SHEET_ID_BREW_LOG -> brewRows
+            BrewWorkbookBuilder.SHEET_ID_APP_STATE -> stateRows
             else -> null
         }
 
@@ -441,6 +653,10 @@ class SheetsSyncEngineTest {
 
         override suspend fun resetSyncMetadata() {
             items.value = items.value.map { it.copy(lastSyncedAt = null, lastSyncedHash = null) }
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyList()
         }
     }
 
@@ -506,6 +722,130 @@ class SheetsSyncEngineTest {
 
         override suspend fun resetSyncMetadata() {
             items.value = items.value.map { it.copy(lastSyncedAt = null, lastSyncedHash = null) }
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyList()
+        }
+    }
+
+    private class FakeEquipmentDao : com.brewledger.app.data.EquipmentDao {
+        private val items = MutableStateFlow<List<com.brewledger.app.data.EquipmentProfileEntity>>(emptyList())
+        private var nextId = 1L
+
+        override fun observeDefaultEquipment(): Flow<com.brewledger.app.data.EquipmentProfileEntity?> =
+            items.map { it.firstOrNull() }
+
+        override suspend fun getAllEquipment(): List<com.brewledger.app.data.EquipmentProfileEntity> = items.value
+
+        override suspend fun countEquipment(): Int = items.value.size
+
+        override suspend fun insert(profile: com.brewledger.app.data.EquipmentProfileEntity): Long {
+            val id = if (profile.id == 0L) nextId++ else {
+                nextId = maxOf(nextId, profile.id + 1)
+                profile.id
+            }
+            val saved = profile.copy(id = id)
+            items.value = items.value.filterNot { it.id == id } + saved
+            return id
+        }
+
+        override suspend fun update(profile: com.brewledger.app.data.EquipmentProfileEntity) {
+            items.value = items.value.map { if (it.id == profile.id) profile else it }
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyList()
+        }
+    }
+
+    private class FakeShotProfileDao : com.brewledger.app.data.ShotProfileDao {
+        private val items = MutableStateFlow<List<com.brewledger.app.data.ShotProfileEntity>>(emptyList())
+        private var nextId = 1L
+
+        override fun observeAllProfiles(): Flow<List<com.brewledger.app.data.ShotProfileEntity>> = items
+
+        override suspend fun getAllProfiles(): List<com.brewledger.app.data.ShotProfileEntity> = items.value
+
+        override suspend fun getByMeticulousProfileId(profileId: String): com.brewledger.app.data.ShotProfileEntity? =
+            items.value.firstOrNull { it.meticulousProfileId == profileId }
+
+        override suspend fun getByName(name: String): com.brewledger.app.data.ShotProfileEntity? =
+            items.value.firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+        override suspend fun countProfiles(): Int = items.value.size
+
+        override suspend fun insert(profile: com.brewledger.app.data.ShotProfileEntity): Long {
+            val id = if (profile.id == 0L) nextId++ else {
+                nextId = maxOf(nextId, profile.id + 1)
+                profile.id
+            }
+            val saved = profile.copy(id = id)
+            items.value = items.value.filterNot { it.id == id } + saved
+            return id
+        }
+
+        override suspend fun update(profile: com.brewledger.app.data.ShotProfileEntity) {
+            items.value = items.value.map { if (it.id == profile.id) profile else it }
+        }
+
+        override suspend fun updateSortOrder(id: Long, sortOrder: Int) {
+            items.value = items.value.map { if (it.id == id) it.copy(sortOrder = sortOrder) else it }
+        }
+
+        override suspend fun delete(profile: com.brewledger.app.data.ShotProfileEntity) {
+            items.value = items.value.filterNot { it.id == profile.id }
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyList()
+        }
+    }
+
+    private class FakeShotTelemetryDao : com.brewledger.app.data.ShotTelemetryDao {
+        private val items = MutableStateFlow<Map<Long, com.brewledger.app.data.ShotTelemetryEntity>>(emptyMap())
+
+        override fun observeByBrewId(brewEntryId: Long): Flow<com.brewledger.app.data.ShotTelemetryEntity?> =
+            items.map { it[brewEntryId] }
+
+        override suspend fun getByBrewId(brewEntryId: Long): com.brewledger.app.data.ShotTelemetryEntity? =
+            items.value[brewEntryId]
+
+        override suspend fun getAllTelemetry(): List<com.brewledger.app.data.ShotTelemetryEntity> =
+            items.value.values.toList()
+
+        override suspend fun upsert(telemetry: com.brewledger.app.data.ShotTelemetryEntity) {
+            items.value = items.value + (telemetry.brewEntryId to telemetry)
+        }
+
+        override suspend fun deleteByBrewId(brewEntryId: Long) {
+            items.value = items.value - brewEntryId
+        }
+
+        override suspend fun deleteAll() {
+            items.value = emptyMap()
+        }
+    }
+
+    private class FakePreferencesBackupAdapter(
+        var current: com.brewledger.app.backup.PreferencesBackupDto
+    ) : com.brewledger.app.backup.AppPreferencesBackupAdapter {
+        val restoredTipsByBeanId = mutableMapOf<Long, MutableList<com.brewledger.app.backup.NextDialInTipBackupDto>>()
+
+        override fun exportPreferences(beanSyncUuidById: Map<Long, String>): com.brewledger.app.backup.PreferencesBackupDto =
+            current
+
+        override fun restorePreferences(
+            dto: com.brewledger.app.backup.PreferencesBackupDto,
+            beanIdBySyncUuid: Map<String, Long>,
+            replaceExisting: Boolean
+        ) {
+            current = dto
+            if (replaceExisting) restoredTipsByBeanId.clear()
+            dto.nextDialInTips.forEach { tip ->
+                val beanId = beanIdBySyncUuid[tip.beanSyncUuid] ?: return@forEach
+                restoredTipsByBeanId.getOrPut(beanId) { mutableListOf() }.add(tip)
+            }
         }
     }
 }

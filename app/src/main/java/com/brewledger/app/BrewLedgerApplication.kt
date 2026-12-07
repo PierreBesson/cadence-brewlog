@@ -16,6 +16,8 @@ import com.brewledger.app.meticulous.MeticulousApiClient
 import com.brewledger.app.meticulous.MeticulousLiveMonitor
 import com.brewledger.app.meticulous.MeticulousNsdDiscovery
 import com.brewledger.app.meticulous.MeticulousPreferences
+import com.brewledger.app.backup.AndroidAppPreferencesBackupAdapter
+import com.brewledger.app.backup.LocalBackupManager
 import com.brewledger.app.sync.SheetsSyncEngine
 import com.brewledger.app.sync.SyncScheduler
 import com.brewledger.app.sync.SyncStatus
@@ -93,13 +95,53 @@ class BrewLedgerApplication : Application() {
         MeticulousLiveMonitor(meticulousApiClient)
     }
 
+    val preferencesBackupAdapter: AndroidAppPreferencesBackupAdapter by lazy {
+        AndroidAppPreferencesBackupAdapter(
+            languagePreferences = languagePreferences,
+            alertPreferences = alertPreferences,
+            pourSchedulePreferences = pourSchedulePreferences,
+            nextDialInPreferences = nextDialInPreferences,
+            brewModePreferences = brewModePreferences,
+            meticulousPreferences = meticulousPreferences
+        )
+    }
+
+    private fun triggerAutoSyncOnMutation() {
+        if (syncPreferences.state.value.isAutoSyncEnabled) {
+            syncPreferences.update {
+                if (it.syncStatus == SyncStatus.IDLE) {
+                    it.copy(syncStatus = SyncStatus.OFFLINE_QUEUED)
+                } else {
+                    it
+                }
+            }
+            syncScheduler.enqueueImmediateSync()
+        }
+    }
+
+    val localBackupManager: LocalBackupManager by lazy {
+        LocalBackupManager(
+            beanDao = database.coffeeBeanDao(),
+            brewDao = database.brewEntryDao(),
+            equipmentDao = database.equipmentDao(),
+            shotProfileDao = database.shotProfileDao(),
+            shotTelemetryDao = database.shotTelemetryDao(),
+            preferencesAdapter = preferencesBackupAdapter,
+            onDataMutated = { triggerAutoSyncOnMutation() }
+        )
+    }
+
     val sheetsSyncEngine: SheetsSyncEngine by lazy {
         SheetsSyncEngine(
             beanDao = database.coffeeBeanDao(),
             brewDao = database.brewEntryDao(),
             configStore = syncPreferences,
             tokenProvider = googleAuthManager,
-            sheetsApi = sheetsApiClient
+            sheetsApi = sheetsApiClient,
+            equipmentDao = database.equipmentDao(),
+            shotProfileDao = database.shotProfileDao(),
+            shotTelemetryDao = database.shotTelemetryDao(),
+            preferencesAdapter = preferencesBackupAdapter
         )
     }
 
@@ -111,18 +153,7 @@ class BrewLedgerApplication : Application() {
             shotProfileDao = database.shotProfileDao(),
             shotTelemetryDao = database.shotTelemetryDao(),
             substanceCatalogProvider = { SubstanceCatalogLoader.loadFromAssets(this) },
-            onDataMutated = {
-                if (syncPreferences.state.value.isAutoSyncEnabled) {
-                    syncPreferences.update {
-                        if (it.syncStatus == SyncStatus.IDLE) {
-                            it.copy(syncStatus = SyncStatus.OFFLINE_QUEUED)
-                        } else {
-                            it
-                        }
-                    }
-                    syncScheduler.enqueueImmediateSync()
-                }
-            }
+            onDataMutated = { triggerAutoSyncOnMutation() }
         )
     }
 }

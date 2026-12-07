@@ -26,4 +26,22 @@ class NextDialInPreferences(context: Context) {
         if (beanId == null || beanId <= 0L) return
         prefs.edit().remove(keyFor(beanId, mode)).apply()
     }
+
+    fun getAllTips(): List<NextDialInTip> {
+        return prefs.all.entries
+            .filter { it.key.startsWith("next_dial_in_") }
+            .mapNotNull { (_, value) ->
+                (value as? String)?.let { raw ->
+                    runCatching { json.decodeFromString<NextDialInTip>(raw) }.getOrNull()
+                }
+            }
+    }
+
+    fun clearAllTips() {
+        val editor = prefs.edit()
+        prefs.all.keys
+            .filter { it.startsWith("next_dial_in_") }
+            .forEach { editor.remove(it) }
+        editor.apply()
+    }
 }

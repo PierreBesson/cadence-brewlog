@@ -24,6 +24,7 @@ object BrewWorkbookBuilder {
     const val SHEET_ID_EXPLORER = 200
     const val SHEET_ID_BREW_LOG = 300
     const val SHEET_ID_BEANS_SHELF = 400
+    const val SHEET_ID_APP_STATE = 500
 
     private val COLOR_ESPRESSO_INK = rgb(0x2B, 0x1D, 0x14)
     private val COLOR_PARCHMENT = rgb(0xFA, 0xF6, 0xF0)
@@ -76,6 +77,18 @@ object BrewWorkbookBuilder {
                     tabColor = COLOR_GREEN
                 )
             )
+            add(
+                sheetSpec(
+                    SHEET_ID_APP_STATE,
+                    SyncRowMapper.TAB_APP_STATE,
+                    4,
+                    500,
+                    SyncRowMapper.APP_STATE_HEADERS.size,
+                    frozenRowCount = 1,
+                    hidden = true,
+                    tabColor = COLOR_MUTED_TEXT
+                )
+            )
         })
     }
 
@@ -84,14 +97,73 @@ object BrewWorkbookBuilder {
         val explorerId = sheetIds[SyncRowMapper.TAB_EXPLORER] ?: SHEET_ID_EXPLORER
         val brewLogId = sheetIds[SyncRowMapper.TAB_BREW_LOG] ?: SHEET_ID_BREW_LOG
         val beansId = sheetIds[SyncRowMapper.TAB_BEANS_SHELF] ?: SHEET_ID_BEANS_SHELF
+        val appStateId = sheetIds[SyncRowMapper.TAB_APP_STATE] ?: SHEET_ID_APP_STATE
 
         val requests = mutableListOf<JsonObject>()
         requests += buildBrewLogSetupRequests(brewLogId)
         requests += buildBeansShelfSetupRequests(beansId)
         requests += buildDashboardSetupRequests(dashboardId)
         requests += buildExplorerSetupRequests(explorerId)
+        requests += headerRowRequest(appStateId, SyncRowMapper.APP_STATE_HEADERS)
         return requests
     }
+
+    /**
+     * Upgrades an existing workbook created by an older version of Cadence in-place:
+     * - Expands `Brew Log` / `Beans Shelf` columns and writes new header labels if missing
+     * - Adds the hidden `Cadence State` tab for equipment, shot profiles, telemetry & preferences
+     */
+    fun buildUpgradeWorkbookRequests(meta: SpreadsheetMetadata): List<JsonObject> {
+        val requests = mutableListOf<JsonObject>()
+
+        val brewSheetId = meta.sheetIdsByTitle[SyncRowMapper.TAB_BREW_LOG]
+        val brewCols = meta.sheetColumnCountsByTitle[SyncRowMapper.TAB_BREW_LOG]
+        if (brewSheetId != null && brewCols != null && brewCols < SyncRowMapper.BREW_HEADERS.size) {
+            requests += expandColumnCountRequest(brewSheetId, SyncRowMapper.BREW_HEADERS.size)
+            requests += headerRowRequest(brewSheetId, SyncRowMapper.BREW_HEADERS)
+        }
+
+        val beansSheetId = meta.sheetIdsByTitle[SyncRowMapper.TAB_BEANS_SHELF]
+        val beansCols = meta.sheetColumnCountsByTitle[SyncRowMapper.TAB_BEANS_SHELF]
+        if (beansSheetId != null && beansCols != null && beansCols < SyncRowMapper.BEAN_HEADERS.size) {
+            requests += expandColumnCountRequest(beansSheetId, SyncRowMapper.BEAN_HEADERS.size)
+            requests += headerRowRequest(beansSheetId, SyncRowMapper.BEAN_HEADERS)
+        }
+
+        if (!meta.sheetIdsByTitle.containsKey(SyncRowMapper.TAB_APP_STATE)) {
+            requests += buildJsonObject {
+                put("addSheet", buildJsonObject {
+                    put("properties", buildJsonObject {
+                        put("sheetId", SHEET_ID_APP_STATE)
+                        put("title", SyncRowMapper.TAB_APP_STATE)
+                        put("hidden", true)
+                        put("tabColor", COLOR_MUTED_TEXT)
+                        put("gridProperties", buildJsonObject {
+                            put("rowCount", 500)
+                            put("columnCount", SyncRowMapper.APP_STATE_HEADERS.size)
+                            put("frozenRowCount", 1)
+                        })
+                    })
+                })
+            }
+            requests += headerRowRequest(SHEET_ID_APP_STATE, SyncRowMapper.APP_STATE_HEADERS)
+        }
+
+        return requests
+    }
+
+    private fun expandColumnCountRequest(sheetId: Int, targetColumnCount: Int): JsonObject =
+        buildJsonObject {
+            put("updateSheetProperties", buildJsonObject {
+                put("properties", buildJsonObject {
+                    put("sheetId", sheetId)
+                    put("gridProperties", buildJsonObject {
+                        put("columnCount", targetColumnCount)
+                    })
+                })
+                put("fields", "gridProperties.columnCount")
+            })
+        }
 
     /**
      * Helper to build an `updateCells` request for writing a single row of typed [SheetCell]s.
@@ -167,7 +239,8 @@ object BrewWorkbookBuilder {
             98, 68, 190, 140, 88, 145, 125, 95, 115, 72,
             78, 78, 86, 95, 78, 82, 82, 62, 92, 160,
             132, 82, 74, 74, 72, 84, 74, 74, 80, 76,
-            190, 240, 200, 150, 130, 130, 165, 110, 110
+            190, 240, 200, 150, 130, 130, 165, 110, 110,
+            110, 140, 130, 95, 90, 90, 140, 130
         )
         widths.forEachIndexed { idx, px ->
             requests += columnWidthRequest(sheetId, idx, idx + 1, px)
@@ -235,7 +308,7 @@ object BrewWorkbookBuilder {
             })
         }
 
-        val widths = listOf(190, 145, 130, 120, 115, 95, 110, 100, 115, 100, 105, 100, 230, 210, 80, 110)
+        val widths = listOf(190, 145, 130, 120, 115, 95, 110, 100, 115, 100, 105, 100, 230, 210, 80, 110, 85, 100, 100, 130, 110)
         widths.forEachIndexed { idx, px ->
             requests += columnWidthRequest(sheetId, idx, idx + 1, px)
         }
@@ -569,12 +642,14 @@ object BrewWorkbookBuilder {
         frozenRowCount: Int = 0,
         frozenColCount: Int = 0,
         hideGridLines: Boolean = false,
+        hidden: Boolean = false,
         tabColor: JsonObject
     ): JsonObject = buildJsonObject {
         put("properties", buildJsonObject {
             put("sheetId", sheetId)
             put("title", title)
             put("index", index)
+            if (hidden) put("hidden", true)
             put("tabColor", tabColor)
             put("gridProperties", buildJsonObject {
                 put("rowCount", rowCount)

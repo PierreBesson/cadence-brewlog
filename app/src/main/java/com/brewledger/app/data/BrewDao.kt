@@ -52,12 +52,18 @@ interface CoffeeBeanDao {
 
     @Query("UPDATE coffee_beans SET lastSyncedAt = NULL, lastSyncedHash = NULL")
     suspend fun resetSyncMetadata()
+
+    @Query("DELETE FROM coffee_beans")
+    suspend fun deleteAll()
 }
 
 @Dao
 interface EquipmentDao {
     @Query("SELECT * FROM equipment_profiles ORDER BY isDefault DESC, id ASC LIMIT 1")
     fun observeDefaultEquipment(): Flow<EquipmentProfileEntity?>
+
+    @Query("SELECT * FROM equipment_profiles ORDER BY isDefault DESC, id ASC")
+    suspend fun getAllEquipment(): List<EquipmentProfileEntity>
 
     @Query("SELECT COUNT(*) FROM equipment_profiles")
     suspend fun countEquipment(): Int
@@ -67,12 +73,18 @@ interface EquipmentDao {
 
     @Update
     suspend fun update(profile: EquipmentProfileEntity)
+
+    @Query("DELETE FROM equipment_profiles")
+    suspend fun deleteAll()
 }
 
 @Dao
 interface ShotProfileDao {
     @Query("SELECT * FROM shot_profiles ORDER BY sortOrder ASC, id ASC")
     fun observeAllProfiles(): Flow<List<ShotProfileEntity>>
+
+    @Query("SELECT * FROM shot_profiles ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllProfiles(): List<ShotProfileEntity>
 
     @Query("SELECT * FROM shot_profiles WHERE meticulousProfileId = :profileId LIMIT 1")
     suspend fun getByMeticulousProfileId(profileId: String): ShotProfileEntity?
@@ -94,6 +106,9 @@ interface ShotProfileDao {
 
     @Delete
     suspend fun delete(profile: ShotProfileEntity)
+
+    @Query("DELETE FROM shot_profiles")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -104,11 +119,17 @@ interface ShotTelemetryDao {
     @Query("SELECT * FROM shot_telemetry WHERE brewEntryId = :brewEntryId LIMIT 1")
     suspend fun getByBrewId(brewEntryId: Long): ShotTelemetryEntity?
 
+    @Query("SELECT * FROM shot_telemetry ORDER BY brewEntryId ASC")
+    suspend fun getAllTelemetry(): List<ShotTelemetryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(telemetry: ShotTelemetryEntity)
 
     @Query("DELETE FROM shot_telemetry WHERE brewEntryId = :brewEntryId")
     suspend fun deleteByBrewId(brewEntryId: Long)
+
+    @Query("DELETE FROM shot_telemetry")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -160,4 +181,7 @@ interface BrewEntryDao {
 
     @Query("UPDATE brew_entries SET lastSyncedAt = NULL, lastSyncedHash = NULL")
     suspend fun resetSyncMetadata()
+
+    @Query("DELETE FROM brew_entries")
+    suspend fun deleteAll()
 }
