@@ -28,6 +28,14 @@ import com.brewledger.app.update.AppUpdateManager
 class BrewLedgerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        val processName = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            ""
+        }
+        if (processName.endsWith(":crash")) {
+            return
+        }
         installCrashRecorder()
         BeanLocalizer.initialize(this)
     }
@@ -35,14 +43,38 @@ class BrewLedgerApplication : Application() {
     private fun installCrashRecorder() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val trace = buildString {
+                appendLine("Thread: ${thread.name}")
+                appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                appendLine("Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+                appendLine()
+                append(android.util.Log.getStackTraceString(throwable))
+            }.take(8_000)
+
             runCatching {
-                val trace = android.util.Log.getStackTraceString(throwable)
                 getSharedPreferences(CRASH_PREFS, MODE_PRIVATE)
                     .edit()
-                    .putString(KEY_LAST_CRASH, trace.take(4_000))
+                    .putString(KEY_LAST_CRASH, trace)
                     .commit()
             }
-            previous?.uncaughtException(thread, throwable)
+            val launched = runCatching {
+                val intent = android.content.Intent(this, CrashReportActivity::class.java).apply {
+                    addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    )
+                    putExtra(CrashReportActivity.EXTRA_STACK_TRACE, trace)
+                }
+                startActivity(intent)
+                true
+            }.getOrDefault(false)
+
+            if (launched) {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(10)
+            } else {
+                previous?.uncaughtException(thread, throwable)
+            }
         }
     }
 
