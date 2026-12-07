@@ -138,6 +138,18 @@ class MeticulousApiClient(
         executeGet("$validBase/api/v1/action/tare") { Unit }
     }
 
+    suspend fun loadProfileById(baseUrl: String, profileId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        val encodedId = java.net.URLEncoder.encode(profileId.trim(), "UTF-8")
+        executeGet("$validBase/api/v1/profile/load/$encodedId") { Unit }
+    }
+
+    suspend fun executeAction(baseUrl: String, action: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        val cleanAction = action.trim().lowercase(Locale.US)
+        executeGet("$validBase/api/v1/action/$cleanAction") { Unit }
+    }
+
     suspend fun getLastPourOver(baseUrl: String): Result<MeticulousPourOverEntry?> = withContext(Dispatchers.IO) {
         val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
         executeGet("$validBase/api/v1/history/pour-over/last") { body ->

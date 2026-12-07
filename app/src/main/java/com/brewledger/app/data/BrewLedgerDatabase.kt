@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ShotProfileEntity::class,
         ShotTelemetryEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class BrewLedgerDatabase : RoomDatabase() {
@@ -150,6 +150,15 @@ abstract class BrewLedgerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE equipment_profiles ADD COLUMN filterDripper TEXT NOT NULL DEFAULT 'Hario V60'")
+                db.execSQL("ALTER TABLE equipment_profiles ADD COLUMN filterGrinder TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE equipment_profiles ADD COLUMN filterWaterProfile TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE equipment_profiles ADD COLUMN filterWaterTdsPpm INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): BrewLedgerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -157,7 +166,7 @@ abstract class BrewLedgerDatabase : RoomDatabase() {
                     BrewLedgerDatabase::class.java,
                     "brew_ledger.db"
                 )
-                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

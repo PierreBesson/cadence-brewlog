@@ -44,11 +44,15 @@ data class EquipmentProfileEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val name: String = "Home Bar",
-    val machine: String = "",
+    val machine: String = "Meticulous",
     val grinder: String = "",
     val basket: String = "",
     val waterProfile: String = "",
     val waterTdsPpm: Int? = null,
+    val filterDripper: String = "Hario V60",
+    val filterGrinder: String = "",
+    val filterWaterProfile: String = "",
+    val filterWaterTdsPpm: Int? = null,
     val otherAccessories: String = "",
     val isDefault: Boolean = true
 )

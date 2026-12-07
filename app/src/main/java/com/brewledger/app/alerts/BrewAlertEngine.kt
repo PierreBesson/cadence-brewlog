@@ -222,6 +222,23 @@ class BrewAlertEngine(context: Context) {
         }
     }
 
+    /**
+     * Crisp scale target-weight confirmation beep (triggered when Meticulous scale weight is within ±0.1g of target).
+     */
+    fun playTargetWeightBeep(settings: AlertSettings) {
+        if (settings.soundEnabled) {
+            audioExecutor.execute {
+                val first = synthesizeTone(freqHz = 1318.51, durationMs = 75, volume = 0.72, decayRate = 18.0, addHarmonic = true)
+                val gap = ShortArray((SAMPLE_RATE * 0.025).toInt())
+                val second = synthesizeTone(freqHz = 1760.0, durationMs = 115, volume = 0.78, decayRate = 14.0, addHarmonic = true)
+                playPcm(first + gap + second)
+            }
+        }
+        if (settings.hapticEnabled) {
+            vibrateTick()
+        }
+    }
+
     fun stopSpeaking() {
         runCatching { tts?.stop() }
     }

@@ -230,3 +230,85 @@ val MeticulousLogoIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/**
+ * Custom 24dp bold Tare/Zero scale icon: crisp "0" over a scale platform bar.
+ */
+val TareScaleIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TareScale",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Bold "0" ring (outer + inner cutout)
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 3f)
+            curveTo(8.3f, 3f, 6f, 5.7f, 6f, 9.5f)
+            curveTo(6f, 13.3f, 8.3f, 16f, 12f, 16f)
+            curveTo(15.7f, 16f, 18f, 13.3f, 18f, 9.5f)
+            curveTo(18f, 5.7f, 15.7f, 3f, 12f, 3f)
+            close()
+            // Inner oval cutout (counter-clockwise)
+            moveTo(12f, 5.6f)
+            curveTo(14.1f, 5.6f, 15.3f, 7.1f, 15.3f, 9.5f)
+            curveTo(15.3f, 11.9f, 14.1f, 13.4f, 12f, 13.4f)
+            curveTo(9.9f, 13.4f, 8.7f, 11.9f, 8.7f, 9.5f)
+            curveTo(8.7f, 7.1f, 9.9f, 5.6f, 12f, 5.6f)
+            close()
+        }
+        // Scale base tray bar underneath
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4f, 18.2f)
+            horizontalLineTo(20f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 21.2f, 19.4f)
+            verticalLineTo(19.6f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 20f, 20.8f)
+            horizontalLineTo(4f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 2.8f, 19.6f)
+            verticalLineTo(19.4f)
+            arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 4f, 18.2f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Custom 24dp "Dose In" icon: downward arrow feeding into a portafilter/dosing basket.
+ */
+val DoseInIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DoseIn",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Downward arrow into basket
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(10.8f, 2.5f)
+            horizontalLineTo(13.2f)
+            verticalLineTo(9.2f)
+            horizontalLineTo(16.2f)
+            lineTo(12f, 13.8f)
+            lineTo(7.8f, 9.2f)
+            horizontalLineTo(10.8f)
+            close()
+        }
+        // Dosing basket / cup rim + tapered body
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3.5f, 13.5f)
+            horizontalLineTo(6.2f)
+            lineTo(7.1f, 18.2f)
+            horizontalLineTo(16.9f)
+            lineTo(17.8f, 13.5f)
+            horizontalLineTo(20.5f)
+            lineTo(19.3f, 19.3f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 17.3f, 21f)
+            horizontalLineTo(6.7f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 4.7f, 19.3f)
+            close()
+        }
+    }.build()
+}

@@ -213,6 +213,9 @@ class BrewLedgerViewModel(
     private val _filterAutoStartArmed = MutableStateFlow(false)
     val filterAutoStartArmed: StateFlow<Boolean> = _filterAutoStartArmed.asStateFlow()
 
+    private val _meticulousShotPrepActive = MutableStateFlow(false)
+    val meticulousShotPrepActive: StateFlow<Boolean> = _meticulousShotPrepActive.asStateFlow()
+
     private val _importedMeticulousShotIds = MutableStateFlow<Set<String>>(emptySet())
     val importedMeticulousShotIds: StateFlow<Set<String>> = _importedMeticulousShotIds.asStateFlow()
 
@@ -313,6 +316,7 @@ class BrewLedgerViewModel(
         meticulousMonitor?.let { monitor ->
             viewModelScope.launch {
                 monitor.shotCompletedEvents.collect {
+                    _meticulousShotPrepActive.value = false
                     val cfg = meticulousConfig.value
                     if (cfg.isEnabled && cfg.autoFillOnShotComplete && _activeBrew.value.brewMode == BrewMode.ESPRESSO) {
                         pullLastShotAfterExtraction()
@@ -967,10 +971,22 @@ class BrewLedgerViewModel(
         filterScaleRecorder.reset()
         _filterAutoStartArmed.value = false
 
-        val waterLabel = buildList {
+        val espressoWaterLabel = buildList {
             equip?.waterProfile?.takeIf { it.isNotBlank() }?.let { add(it) }
             equip?.waterTdsPpm?.let { add("$it ppm") }
         }.joinToString(" • ")
+
+        val filterWaterLabel = buildList {
+            equip?.filterWaterProfile?.takeIf { it.isNotBlank() }?.let { add(it) }
+            equip?.filterWaterTdsPpm?.let { add("$it ppm") }
+        }.joinToString(" • ").ifBlank { espressoWaterLabel }
+
+        val waterLabel = if (isFilter) filterWaterLabel else espressoWaterLabel
+        val grinderLabel = if (isFilter) {
+            equip?.filterGrinder?.takeIf { it.isNotBlank() } ?: equip?.grinder.orEmpty()
+        } else {
+            equip?.grinder.orEmpty()
+        }
 
         val resolvedLocationType = state.locationType
         val resolvedLocationName = if (resolvedLocationType == BrewLocationType.COFFEE_SHOP) {
@@ -1018,7 +1034,7 @@ class BrewLedgerViewModel(
             tdsPercent = state.parsedTds,
             extractionYieldPercent = state.computedEyPercent,
             machineSnapshot = if (isFilter) state.filterDripper.label else equip?.machine.orEmpty(),
-            grinderSnapshot = equip?.grinder.orEmpty(),
+            grinderSnapshot = grinderLabel,
             basketSnapshot = if (isFilter) state.filterPaper.label else equip?.basket.orEmpty(),
             waterSnapshot = waterLabel,
             createdAt = System.currentTimeMillis(),
@@ -1077,6 +1093,59 @@ class BrewLedgerViewModel(
                 else -> "Espresso shot saved to Cadence"
             }
             onLogged()
+        }
+    }
+
+    fun logCoffeeShopDrink(
+        locationName: String,
+        coffeeName: String,
+        roaster: String,
+        brewMode: BrewMode,
+        drinkType: DrinkType,
+        milkType: MilkType,
+        extractionLevel: ExtractionLevel,
+        isFavorite: Boolean,
+        tastingNotes: String,
+        createdAt: Long = System.currentTimeMillis()
+    ) {
+        val trimmedShop = locationName.trim()
+        val trimmedCoffee = coffeeName.trim().ifBlank {
+            if (trimmedShop.isNotBlank()) trimmedShop else "Coffee Shop Drink"
+        }
+        val isFilter = brewMode == BrewMode.FILTER
+        val entry = BrewEntryEntity(
+            coffeeBeanId = null,
+            coffeeNameSnapshot = trimmedCoffee,
+            roasterSnapshot = roaster.trim(),
+            brewMethod = brewMode.name,
+            shotStyle = if (isFilter) "Filter" else ShotStyle.CLASSIC_9_BAR.name,
+            pressureProfile = PressureProfile.BAR_9.name,
+            drinkType = if (isFilter) DrinkType.ESPRESSO.name else drinkType.name,
+            milkType = if (!isFilter && drinkType.usesMilk) milkType.name else MilkType.NONE.name,
+            pourCount = 0,
+            dripper = "",
+            filterPaper = "",
+            grindSize = "—",
+            doseGrams = 0.0,
+            yieldGrams = 0.0,
+            preInfusionSeconds = 0.0,
+            timeSeconds = 0.0,
+            temperatureCelsius = 0.0,
+            extractionLevel = extractionLevel.name,
+            isFavorite = isFavorite,
+            isDialedIn = false,
+            tastingNotes = tastingNotes.trim(),
+            createdAt = createdAt,
+            locationType = BrewLocationType.COFFEE_SHOP.name,
+            locationName = trimmedShop
+        )
+        viewModelScope.launch {
+            repository.logBrew(entry)
+            _snackbarMessage.value = if (trimmedShop.isNotBlank()) {
+                "Coffee shop drink saved ($trimmedShop)"
+            } else {
+                "Coffee shop drink saved"
+            }
         }
     }
 
@@ -1892,6 +1961,67 @@ class BrewLedgerViewModel(
                 _snackbarMessage.value = err.message ?: "Failed to tare Meticulous scale"
             }
         }
+    }
+
+    fun prepareMeticulousShot(profile: ShotProfileEntity) {
+        val baseUrl = meticulousConfig.value.baseUrl
+        val profileId = profile.meticulousProfileId?.takeIf { it.isNotBlank() }
+        if (baseUrl.isBlank()) {
+            _snackbarMessage.value = "Set your Meticulous machine address in Beans & Gear first"
+            return
+        }
+        if (profileId == null) {
+            _snackbarMessage.value = "Select a Meticulous-synced profile (M) to start a shot"
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val loadRes = meticulousApiClient.loadProfileById(baseUrl, profileId)
+            if (loadRes.isFailure) {
+                _isLoadingMeticulous.value = false
+                _snackbarMessage.value = loadRes.exceptionOrNull()?.message ?: "Failed to load profile on Meticulous"
+                return@launch
+            }
+            val preheatRes = meticulousApiClient.executeAction(baseUrl, "preheat")
+            if (preheatRes.isFailure) {
+                // Fallback to start action if preheat endpoint is not separately supported
+                meticulousApiClient.executeAction(baseUrl, "start")
+            }
+            _isLoadingMeticulous.value = false
+            _meticulousShotPrepActive.value = true
+            _snackbarMessage.value = "Heating ${profile.name} on Meticulous…"
+        }
+    }
+
+    fun pushToBrewMeticulous() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) return
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val res = meticulousApiClient.executeAction(baseUrl, "continue")
+                .recoverCatching {
+                    meticulousApiClient.executeAction(baseUrl, "start").getOrThrow()
+                }
+            _isLoadingMeticulous.value = false
+            res.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Failed to start brew on Meticulous"
+            }
+        }
+    }
+
+    fun stopMeticulousShot() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        _meticulousShotPrepActive.value = false
+        if (baseUrl.isBlank()) return
+        viewModelScope.launch {
+            meticulousApiClient.executeAction(baseUrl, "stop").onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Failed to stop Meticulous shot"
+            }
+        }
+    }
+
+    fun cancelMeticulousShotPrep() {
+        _meticulousShotPrepActive.value = false
     }
 
     fun applyMeasuredWeightToDose() {

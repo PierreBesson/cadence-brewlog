@@ -344,6 +344,7 @@ fun BrewLedgerApp(
     val meticulousHistory by viewModel.meticulousHistory.collectAsStateWithLifecycle()
     val meticulousPourOverHistory by viewModel.meticulousPourOverHistory.collectAsStateWithLifecycle()
     val filterAutoStartArmed by viewModel.filterAutoStartArmed.collectAsStateWithLifecycle()
+    val meticulousShotPrepActive by viewModel.meticulousShotPrepActive.collectAsStateWithLifecycle()
     val importedMeticulousShotIds by viewModel.importedMeticulousShotIds.collectAsStateWithLifecycle()
     val isLoadingMeticulous by viewModel.isLoadingMeticulous.collectAsStateWithLifecycle()
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
@@ -976,6 +977,7 @@ fun BrewLedgerApp(
                     meticulousLiveState = meticulousLiveState,
                     isLoadingMeticulous = isLoadingMeticulous,
                     filterAutoStartArmed = filterAutoStartArmed,
+                    meticulousShotPrepActive = meticulousShotPrepActive,
                     onPullLastMeticulousShot = { viewModel.pullLastShotFromMeticulous(silentIfEmpty = false) },
                     onPullLastPourOver = viewModel::pullLastPourOverFromMeticulous,
                     onOpenMeticulousImport = { showMeticulousImportSheet = true },
@@ -983,6 +985,10 @@ fun BrewLedgerApp(
                     onTareMeticulousScale = viewModel::tareMeticulousScale,
                     onApplyMeasuredWeightToDose = viewModel::applyMeasuredWeightToDose,
                     onToggleFilterAutoStart = viewModel::toggleFilterAutoStartArmed,
+                    onPrepareMeticulousShot = viewModel::prepareMeticulousShot,
+                    onPushToBrewMeticulous = viewModel::pushToBrewMeticulous,
+                    onStopMeticulousShot = viewModel::stopMeticulousShot,
+                    onCancelMeticulousShotPrep = viewModel::cancelMeticulousShotPrep,
                     onPourScheduleChanged = viewModel::updateActivePourSchedule,
                     recentCoffeeShops = remember(allBrews) {
                         allBrews
@@ -1019,6 +1025,7 @@ fun BrewLedgerApp(
                 },
                 onUpdateBrew = viewModel::updateBrewEntry,
                 onDeleteBrew = viewModel::deleteBrewEntry,
+                onLogCoffeeShopDrink = viewModel::logCoffeeShopDrink,
                 meticulousEnabled = meticulousConfig.isEnabled,
                 onOpenMeticulousImport = { showMeticulousImportSheet = true },
                 observeShotTelemetry = viewModel::observeShotTelemetry,

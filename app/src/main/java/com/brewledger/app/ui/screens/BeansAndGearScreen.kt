@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Mic
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.brewledger.app.data.BeanStorageState
 import com.brewledger.app.data.BrewEntryEntity
 import com.brewledger.app.data.BrewMath
+import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.CoffeeBeanEntity
 import com.brewledger.app.data.EquipmentProfileEntity
 import com.brewledger.app.data.PourSchedulePreferences
@@ -101,6 +103,7 @@ import com.brewledger.app.meticulous.MeticulousConfigState
 import com.brewledger.app.meticulous.MeticulousConnectionStatus
 import com.brewledger.app.meticulous.MeticulousLiveState
 import com.brewledger.app.ui.components.FlavorTagIcon
+import com.brewledger.app.ui.components.PortafilterIcon
 import com.brewledger.app.ui.components.ProcessTagIcon
 import com.brewledger.app.ui.i18n.BeanLocalizer
 import com.brewledger.app.ui.i18n.LocalStrings
@@ -173,7 +176,9 @@ fun BeansAndGearScreen(
         )
     }
 
-    var machine by remember(equipment?.id, equipment?.machine) { mutableStateOf(equipment?.machine.orEmpty()) }
+    var machine by remember(equipment?.id, equipment?.machine) {
+        mutableStateOf(equipment?.machine?.ifBlank { "Meticulous" } ?: "Meticulous")
+    }
     var grinder by remember(equipment?.id, equipment?.grinder) { mutableStateOf(equipment?.grinder.orEmpty()) }
     var basket by remember(equipment?.id, equipment?.basket) { mutableStateOf(equipment?.basket.orEmpty()) }
     var waterProfile by remember(equipment?.id, equipment?.waterProfile) {
@@ -181,6 +186,18 @@ fun BeansAndGearScreen(
     }
     var waterTds by remember(equipment?.id, equipment?.waterTdsPpm) {
         mutableStateOf(equipment?.waterTdsPpm?.toString().orEmpty())
+    }
+    var filterDripper by remember(equipment?.id, equipment?.filterDripper) {
+        mutableStateOf(equipment?.filterDripper?.ifBlank { "Hario V60" } ?: "Hario V60")
+    }
+    var filterGrinder by remember(equipment?.id, equipment?.filterGrinder) {
+        mutableStateOf(equipment?.filterGrinder.orEmpty())
+    }
+    var filterWaterProfile by remember(equipment?.id, equipment?.filterWaterProfile) {
+        mutableStateOf(equipment?.filterWaterProfile.orEmpty())
+    }
+    var filterWaterTds by remember(equipment?.id, equipment?.filterWaterTdsPpm) {
+        mutableStateOf(equipment?.filterWaterTdsPpm?.toString().orEmpty())
     }
     var accessories by remember(equipment?.id, equipment?.otherAccessories) {
         mutableStateOf(equipment?.otherAccessories.orEmpty())
@@ -590,12 +607,18 @@ fun BeansAndGearScreen(
         if (activeTab == BeansViewTab.SHELF) {
             items(filteredBeans, key = { "shelf-${it.id}" }) { bean ->
                 val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
-                val dialedIn = beanBrews.firstOrNull { it.isDialedIn }
+                val dialedInEspresso = beanBrews.firstOrNull {
+                    it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.ESPRESSO
+                }
+                val dialedInFilter = beanBrews.firstOrNull {
+                    it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.FILTER
+                }
                 BeanLedgerCard(
                     bean = bean,
                     isCatalogView = false,
                     shotCount = beanBrews.size,
-                    dialedInBrew = dialedIn,
+                    dialedInEspresso = dialedInEspresso,
+                    dialedInFilter = dialedInFilter,
                     onBrewClick = { onBrewWithBean(bean) },
                     onEditClick = {
                         isCreatingNewBean = false
@@ -638,12 +661,18 @@ fun BeansAndGearScreen(
 
                 items(sourceBeans, key = { "catalog-${it.id}" }) { bean ->
                     val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
-                    val dialedIn = beanBrews.firstOrNull { it.isDialedIn }
+                    val dialedInEspresso = beanBrews.firstOrNull {
+                        it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.ESPRESSO
+                    }
+                    val dialedInFilter = beanBrews.firstOrNull {
+                        it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.FILTER
+                    }
                     BeanLedgerCard(
                         bean = bean,
                         isCatalogView = true,
                         shotCount = beanBrews.size,
-                        dialedInBrew = dialedIn,
+                        dialedInEspresso = dialedInEspresso,
+                        dialedInFilter = dialedInFilter,
                         onBrewClick = { onBrewWithBean(bean) },
                         onEditClick = {
                             isCreatingNewBean = false
@@ -655,7 +684,7 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Equipment & Water Chemistry Setup
+        // Equipment & Water Chemistry Setup (Separate Espresso & Filter sections)
         item {
             Spacer(Modifier.height(6.dp))
             Text(strings.equipmentAndWaterTitle, style = MaterialTheme.typography.headlineSmall)
@@ -680,11 +709,30 @@ fun BeansAndGearScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // === ESPRESSO SECTION ===
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            PortafilterIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = strings.modeEspresso.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     OutlinedTextField(
                         value = machine,
                         onValueChange = { machine = it },
                         label = { Text(strings.espressoMachineLabel) },
-                        placeholder = { Text("e.g., Profitec GO, Decent, Meticulous") },
+                        placeholder = { Text("Meticulous") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -707,32 +755,11 @@ fun BeansAndGearScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.WaterDrop,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "WATER CHEMISTRY (KEY FOR CLARITY)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = waterProfile,
                             onValueChange = { waterProfile = it },
-                            label = { Text("Water Recipe") },
+                            label = { Text(strings.waterProfileLabel) },
                             placeholder = { Text("Soft Low-KH / TWW") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -750,11 +777,74 @@ fun BeansAndGearScreen(
                         )
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // === FILTER SECTION ===
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.FilterAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = strings.modeFilter.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = filterDripper,
+                        onValueChange = { filterDripper = it },
+                        label = { Text(strings.dripperLabel) },
+                        placeholder = { Text("Hario V60") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = filterGrinder,
+                        onValueChange = { filterGrinder = it },
+                        label = { Text("${strings.modeFilter} ${strings.grinderLabel}") },
+                        placeholder = { Text("e.g., Comandante C40, ZP6, Ode Gen 2") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = filterWaterProfile,
+                            onValueChange = { filterWaterProfile = it },
+                            label = { Text("${strings.modeFilter} ${strings.waterProfileLabel}") },
+                            placeholder = { Text("2GH/1KH / Volvic") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1.5f)
+                        )
+                        OutlinedTextField(
+                            value = filterWaterTds,
+                            onValueChange = { if (it.length <= 4) filterWaterTds = it.filter(Char::isDigit) },
+                            label = { Text("TDS ppm") },
+                            placeholder = { Text("45") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                     OutlinedTextField(
                         value = accessories,
                         onValueChange = { accessories = it },
-                        label = { Text("Prep & Tools (WDT, Hog, Dripper)") },
-                        placeholder = { Text("e.g., WDT, Hog tool, V60, CAFEC Abaca") },
+                        label = { Text(strings.accessoriesLabel) },
+                        placeholder = { Text("e.g., WDT, Hog tool, CAFEC Abaca") },
                         minLines = 2,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -764,11 +854,15 @@ fun BeansAndGearScreen(
                         onClick = {
                             onSaveEquipment(
                                 (equipment ?: EquipmentProfileEntity()).copy(
-                                    machine = machine.trim(),
+                                    machine = machine.trim().ifBlank { "Meticulous" },
                                     grinder = grinder.trim(),
                                     basket = basket.trim(),
                                     waterProfile = waterProfile.trim(),
                                     waterTdsPpm = waterTds.toIntOrNull(),
+                                    filterDripper = filterDripper.trim().ifBlank { "Hario V60" },
+                                    filterGrinder = filterGrinder.trim(),
+                                    filterWaterProfile = filterWaterProfile.trim(),
+                                    filterWaterTdsPpm = filterWaterTds.toIntOrNull(),
                                     otherAccessories = accessories.trim(),
                                     isDefault = true
                                 )
@@ -1078,7 +1172,8 @@ private fun BeanLedgerCard(
     bean: CoffeeBeanEntity,
     isCatalogView: Boolean,
     shotCount: Int,
-    dialedInBrew: BrewEntryEntity?,
+    dialedInEspresso: BrewEntryEntity?,
+    dialedInFilter: BrewEntryEntity?,
     onBrewClick: () -> Unit,
     onEditClick: () -> Unit,
     onAddToShelfClick: () -> Unit = {},
@@ -1292,34 +1387,65 @@ private fun BeanLedgerCard(
                 )
             }
 
-            if (dialedInBrew != null) {
+            if (dialedInEspresso != null || dialedInFilter != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = DialedInGreen.copy(alpha = 0.13f),
                     border = BorderStroke(1.dp, DialedInGreen.copy(alpha = 0.4f))
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = DialedInGreen,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "${strings.dialedInLabel}: ${strings.grindLabel} ${dialedInBrew.grindSize} • " +
-                                "${BrewMath.formatGrams(dialedInBrew.doseGrams)} → " +
-                                "${BrewMath.formatGrams(dialedInBrew.yieldGrams)} · " +
-                                BrewMath.formatSeconds(dialedInBrew.timeSeconds),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DialedInGreen,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        dialedInEspresso?.let { esp ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    PortafilterIcon,
+                                    contentDescription = strings.modeEspresso,
+                                    tint = DialedInGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${strings.modeEspresso}: ${strings.grindLabel} ${esp.grindSize} • " +
+                                        "${BrewMath.formatGrams(esp.doseGrams)} → " +
+                                        "${BrewMath.formatGrams(esp.yieldGrams)} · " +
+                                        BrewMath.formatSeconds(esp.timeSeconds),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = DialedInGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (dialedInEspresso != null && dialedInFilter != null) {
+                            HorizontalDivider(color = DialedInGreen.copy(alpha = 0.25f))
+                        }
+                        dialedInFilter?.let { flt ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.FilterAlt,
+                                    contentDescription = strings.modeFilter,
+                                    tint = DialedInGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${strings.modeFilter}: ${strings.grindLabel} ${flt.grindSize} • " +
+                                        "${BrewMath.formatGrams(flt.doseGrams)} → " +
+                                        "${BrewMath.formatGrams(flt.yieldGrams)} · " +
+                                        BrewMath.formatMinSec(flt.timeSeconds),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = DialedInGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -203,11 +203,15 @@ class BrewRepository(
             equipmentDao.insert(
                 EquipmentProfileEntity(
                     name = "Home Espresso Bar",
-                    machine = "Profitec GO / Lever Flow",
+                    machine = "Meticulous",
                     grinder = "Niche Zero",
                     basket = "18g IMS Precision",
                     waterProfile = "Soft Remineralized (Low KH)",
                     waterTdsPpm = 45,
+                    filterDripper = "Hario V60",
+                    filterGrinder = "",
+                    filterWaterProfile = "Soft Remineralized (Low KH)",
+                    filterWaterTdsPpm = 45,
                     otherAccessories = "WDT tool, 58.5mm tamper, bottom paper filters",
                     isDefault = true
                 )

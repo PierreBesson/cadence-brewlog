@@ -208,6 +208,8 @@ class MeticulousLiveMonitor(
             _liveState.value = _liveState.value.copy(
                 status = if (nowExtracting) MeticulousConnectionStatus.EXTRACTING else MeticulousConnectionStatus.CONNECTED,
                 activeProfileName = statusData.profile.ifBlank { statusData.loadedProfile.orEmpty() },
+                machineState = statusData.state.ifBlank { if (nowExtracting) "brewing" else "idle" },
+                stageName = statusData.name,
                 pressureBar = statusData.sensors.p,
                 flowMlPerSec = if (statusData.sensors.g > 0.0) statusData.sensors.g else statusData.sensors.f,
                 weightGrams = statusData.sensors.w,

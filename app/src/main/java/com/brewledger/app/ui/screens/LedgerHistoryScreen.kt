@@ -1,6 +1,8 @@
 package com.brewledger.app.ui.screens
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -33,6 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -52,6 +57,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +122,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -138,6 +145,18 @@ fun LedgerHistoryScreen(
     onRepeatBrew: (BrewEntryEntity) -> Unit,
     onUpdateBrew: (BrewEntryEntity) -> Unit,
     onDeleteBrew: (BrewEntryEntity) -> Unit,
+    onLogCoffeeShopDrink: (
+        locationName: String,
+        coffeeName: String,
+        roaster: String,
+        brewMode: BrewMode,
+        drinkType: DrinkType,
+        milkType: MilkType,
+        extractionLevel: ExtractionLevel,
+        isFavorite: Boolean,
+        tastingNotes: String,
+        createdAt: Long
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     meticulousEnabled: Boolean = false,
     onOpenMeticulousImport: () -> Unit = {},
     observeShotTelemetry: (Long) -> Flow<ShotTelemetryEntity?> = { flowOf(null) },
@@ -146,6 +165,7 @@ fun LedgerHistoryScreen(
     val strings = LocalStrings.current
     val context = LocalContext.current
     var inspectedBrew by remember { mutableStateOf<BrewEntryEntity?>(null) }
+    var showAddCoffeeShopSheet by remember { mutableStateOf(false) }
     var collapsedDays by remember { mutableStateOf(setOf<LocalDate>()) }
 
     var methodMenuOpen by remember { mutableStateOf(false) }
@@ -208,9 +228,19 @@ fun LedgerHistoryScreen(
             .sortedByDescending { it.key }
     }
 
+    val recentCoffeeShops = remember(allBrews) {
+        allBrews
+            .filter { BrewLocationType.fromNameOrDefault(it.locationType) == BrewLocationType.COFFEE_SHOP }
+            .map { it.locationName.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(8)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -282,12 +312,26 @@ fun LedgerHistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Method Dropdown Selector
+                // 1. Method Dropdown Selector (with Espresso / Filter logos)
                 Box {
                     val isMethodActive = uiState.methodFilter != LedgerMethodFilter.ALL
+                    val activeMethodIcon = when (uiState.methodFilter) {
+                        LedgerMethodFilter.ESPRESSO -> PortafilterIcon
+                        LedgerMethodFilter.FILTER -> Icons.Filled.FilterAlt
+                        LedgerMethodFilter.ALL -> null
+                    }
                     FilterChip(
                         selected = isMethodActive,
                         onClick = { methodMenuOpen = true },
+                        leadingIcon = activeMethodIcon?.let { icon ->
+                            {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        },
                         label = {
                             Text(
                                 text = if (isMethodActive) {
@@ -311,7 +355,21 @@ fun LedgerHistoryScreen(
                         onDismissRequest = { methodMenuOpen = false }
                     ) {
                         LedgerMethodFilter.entries.forEach { method ->
+                            val itemIcon = when (method) {
+                                LedgerMethodFilter.ESPRESSO -> PortafilterIcon
+                                LedgerMethodFilter.FILTER -> Icons.Filled.FilterAlt
+                                LedgerMethodFilter.ALL -> null
+                            }
                             DropdownMenuItem(
+                                leadingIcon = itemIcon?.let { icon ->
+                                    {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                },
                                 text = {
                                     Text(
                                         text = strings.ledgerMethodLabel(method),
@@ -606,6 +664,46 @@ fun LedgerHistoryScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    ExtendedFloatingActionButton(
+        onClick = { showAddCoffeeShopSheet = true },
+        icon = {
+            Icon(
+                imageVector = CoffeeShopLogoIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        text = { Text(strings.locationCoffeeShop) },
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(16.dp)
+    )
+    }
+
+    if (showAddCoffeeShopSheet) {
+        QuickCoffeeShopLogSheet(
+            recentCoffeeShops = recentCoffeeShops,
+            onDismiss = { showAddCoffeeShopSheet = false },
+            onSave = { locationName, coffeeName, roaster, mode, drink, milk, extraction, isFavorite, notes, createdAt ->
+                onLogCoffeeShopDrink(
+                    locationName,
+                    coffeeName,
+                    roaster,
+                    mode,
+                    drink,
+                    milk,
+                    extraction,
+                    isFavorite,
+                    notes,
+                    createdAt
+                )
+                showAddCoffeeShopSheet = false
+            }
+        )
     }
 
     inspectedBrew?.let { entry ->
@@ -917,31 +1015,34 @@ private fun BrewLedgerCard(
             }
 
             val strings = LocalStrings.current
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+            val hasBrewParams = brew.doseGrams > 0.0 || brew.yieldGrams > 0.0
+            if (hasBrewParams) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
-                    LedgerStatColumn(strings.statGrind, brew.grindSize)
-                    LedgerStatColumn(
-                        if (isFilter) "${strings.statDose} → ${strings.statWater}" else "${strings.statDose} → ${strings.statYield}",
-                        "${BrewMath.formatGrams(brew.doseGrams)} → ${BrewMath.formatGrams(brew.yieldGrams)}"
-                    )
-                    LedgerStatColumn(
-                        strings.statTotal,
-                        when {
-                            isFilter -> BrewMath.formatMinSec(brew.timeSeconds)
-                            brew.preInfusionSeconds >= 1.0 ->
-                                "${BrewMath.formatSeconds(brew.preInfusionSeconds)}/${BrewMath.formatSeconds(brew.timeSeconds)}"
-                            else -> BrewMath.formatSeconds(brew.timeSeconds)
-                        }
-                    )
-                    LedgerStatColumn(strings.statTemp, BrewMath.formatTemp(brew.temperatureCelsius))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        LedgerStatColumn(strings.statGrind, brew.grindSize)
+                        LedgerStatColumn(
+                            if (isFilter) "${strings.statDose} → ${strings.statWater}" else "${strings.statDose} → ${strings.statYield}",
+                            "${BrewMath.formatGrams(brew.doseGrams)} → ${BrewMath.formatGrams(brew.yieldGrams)}"
+                        )
+                        LedgerStatColumn(
+                            strings.statTotal,
+                            when {
+                                isFilter -> BrewMath.formatMinSec(brew.timeSeconds)
+                                brew.preInfusionSeconds >= 1.0 ->
+                                    "${BrewMath.formatSeconds(brew.preInfusionSeconds)}/${BrewMath.formatSeconds(brew.timeSeconds)}"
+                                else -> BrewMath.formatSeconds(brew.timeSeconds)
+                            }
+                        )
+                        LedgerStatColumn(strings.statTemp, BrewMath.formatTemp(brew.temperatureCelsius))
+                    }
                 }
             }
 
@@ -988,11 +1089,13 @@ private fun BrewLedgerCard(
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
-                SmallBadge(
-                    text = BrewMath.formatRatio(brew.doseGrams, brew.yieldGrams),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                if (hasBrewParams) {
+                    SmallBadge(
+                        text = BrewMath.formatRatio(brew.doseGrams, brew.yieldGrams),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
                 SmallBadge(
                     text = diagnosisLabel,
                     containerColor = extractionTint.copy(alpha = 0.16f),
@@ -1174,6 +1277,7 @@ private fun BrewDetailSheet(
         mutableStateOf(BrewLocationType.fromNameOrDefault(brew.locationType))
     }
     var editedLocationName by remember(brew.id, brew.locationName) { mutableStateOf(brew.locationName) }
+    var editedCreatedAt by remember(brew.id, brew.createdAt) { mutableStateOf(brew.createdAt) }
     var editedNotes by remember(brew.id, brew.tastingNotes) { mutableStateOf(brew.tastingNotes) }
     var editedCooledNotes by remember(brew.id, brew.cooledNotes) { mutableStateOf(brew.cooledNotes) }
     val extraction = ExtractionLevel.fromNameOrDefault(brew.extractionLevel)
@@ -1220,16 +1324,16 @@ private fun BrewDetailSheet(
                             style = MaterialTheme.typography.headlineSmall
                         )
                     }
-                    Text(
-                        text = buildList {
-                            if (brew.roasterSnapshot.isNotBlank()) {
-                                add(
-                                    com.brewledger.app.ui.i18n.BeanLocalizer.localizeRoaster(
-                                        brew.roasterSnapshot,
-                                        strings.language
-                                    )
+                    val subtitle = buildList {
+                        if (brew.roasterSnapshot.isNotBlank()) {
+                            add(
+                                com.brewledger.app.ui.i18n.BeanLocalizer.localizeRoaster(
+                                    brew.roasterSnapshot,
+                                    strings.language
                                 )
-                            }
+                            )
+                        }
+                        if (brew.doseGrams > 0.0 || brew.yieldGrams > 0.0) {
                             if (isFilter) {
                                 add(brew.dripper.ifBlank { strings.modeFilter })
                                 if (brew.pourCount > 0) add("${brew.pourCount}")
@@ -1237,11 +1341,19 @@ private fun BrewDetailSheet(
                                 add(ShotStyle.displayLabel(brew.shotStyle))
                                 add(pressure.label)
                             }
-                            add(formatLedgerTimestamp(brew.createdAt))
-                        }.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        } else if (!isFilter && drink != DrinkType.ESPRESSO) {
+                            add(if (milk != MilkType.NONE) "${drink.label} (${milk.label})" else drink.label)
+                        } else {
+                            add(if (isFilter) strings.modeFilter else strings.modeEspresso)
+                        }
+                    }.joinToString(" • ")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 IconButton(onClick = onDelete) {
                     Icon(
@@ -1256,6 +1368,7 @@ private fun BrewDetailSheet(
                 ShotGraphCard(telemetry = telemetry, isFilterBrew = isFilter)
             }
 
+            if (brew.doseGrams > 0.0 || brew.yieldGrams > 0.0) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1309,6 +1422,7 @@ private fun BrewDetailSheet(
                         }
                     }
                 }
+            }
             }
 
             if (brew.sweetness > 0 || brew.clarity > 0 || brew.acidity > 0 || brew.body > 0) {
@@ -1463,7 +1577,13 @@ private fun BrewDetailSheet(
                 }
             }
 
-            // Location Editor (Home / Coffee Shop / Meticulous)
+            // Date & Time Editor
+            DateTimeEditorRow(
+                epochMillis = editedCreatedAt,
+                onChange = { editedCreatedAt = it }
+            )
+
+            // Location Editor (Home / Coffee Shop)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = strings.locationLabel,
@@ -1527,15 +1647,6 @@ private fun BrewDetailSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            OutlinedTextField(
-                value = editedCooledNotes,
-                onValueChange = { editedCooledNotes = it },
-                label = { Text(strings.cooledSipLabel) },
-                minLines = 1,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1554,6 +1665,7 @@ private fun BrewDetailSheet(
                                 } else {
                                     ""
                                 },
+                                createdAt = editedCreatedAt,
                                 tastingNotes = editedNotes.trim(),
                                 cooledNotes = editedCooledNotes.trim()
                             )
@@ -1564,15 +1676,350 @@ private fun BrewDetailSheet(
                 ) {
                     Text(strings.saveNotesCta)
                 }
-                Button(
-                    onClick = onRepeat,
-                    modifier = Modifier.weight(1.2f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.repeatRecipeCta)
+                if (brew.doseGrams > 0.0 || brew.yieldGrams > 0.0) {
+                    Button(
+                        onClick = onRepeat,
+                        modifier = Modifier.weight(1.2f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.repeatRecipeCta)
+                    }
                 }
+            }
+
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun DateTimeEditorRow(
+    epochMillis: Long,
+    onChange: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val dateFormatter = remember { SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()) }
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = {
+                val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+                DatePickerDialog(
+                    context,
+                    { _, year, month, dayOfMonth ->
+                        val updated = Calendar.getInstance().apply {
+                            timeInMillis = epochMillis
+                            set(Calendar.YEAR, year)
+                            set(Calendar.MONTH, month)
+                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                        }
+                        onChange(updated.timeInMillis)
+                    },
+                    cal.get(Calendar.YEAR),
+                    cal.get(Calendar.MONTH),
+                    cal.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            },
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1.4f)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CalendarToday,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = dateFormatter.format(Date(epochMillis)),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        OutlinedButton(
+            onClick = {
+                val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+                TimePickerDialog(
+                    context,
+                    { _, hourOfDay, minute ->
+                        val updated = Calendar.getInstance().apply {
+                            timeInMillis = epochMillis
+                            set(Calendar.HOUR_OF_DAY, hourOfDay)
+                            set(Calendar.MINUTE, minute)
+                        }
+                        onChange(updated.timeInMillis)
+                    },
+                    cal.get(Calendar.HOUR_OF_DAY),
+                    cal.get(Calendar.MINUTE),
+                    true
+                ).show()
+            },
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Schedule,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = timeFormatter.format(Date(epochMillis)),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickCoffeeShopLogSheet(
+    recentCoffeeShops: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (
+        locationName: String,
+        coffeeName: String,
+        roaster: String,
+        brewMode: BrewMode,
+        drinkType: DrinkType,
+        milkType: MilkType,
+        extractionLevel: ExtractionLevel,
+        isFavorite: Boolean,
+        tastingNotes: String,
+        createdAt: Long
+    ) -> Unit
+) {
+    val strings = LocalStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var shopName by remember { mutableStateOf("") }
+    var coffeeName by remember { mutableStateOf("") }
+    var roaster by remember { mutableStateOf("") }
+    var selectedMode by remember { mutableStateOf(BrewMode.ESPRESSO) }
+    var selectedDrink by remember { mutableStateOf(DrinkType.ESPRESSO) }
+    var selectedMilk by remember { mutableStateOf(MilkType.OAT) }
+    var selectedExtraction by remember { mutableStateOf(ExtractionLevel.BALANCED) }
+    var isFavorite by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf("") }
+    var createdAt by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = CoffeeShopLogoIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = strings.locationCoffeeShop,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
+
+            // Coffee Shop Name + Recent suggestions
+            OutlinedTextField(
+                value = shopName,
+                onValueChange = { shopName = it },
+                label = { Text(strings.coffeeShopNameLabel) },
+                placeholder = { Text(strings.coffeeShopNamePlaceholder) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = CoffeeShopLogoIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (recentCoffeeShops.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    recentCoffeeShops.forEach { shop ->
+                        FilterChip(
+                            selected = shopName.equals(shop, ignoreCase = true),
+                            onClick = { shopName = shop },
+                            label = { Text(shop, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+
+            // Coffee / Drink Name & Optional Roaster
+            OutlinedTextField(
+                value = coffeeName,
+                onValueChange = { coffeeName = it },
+                label = { Text(strings.coffeeNameLabel) },
+                placeholder = { Text("e.g. Gesha Filter, Flat White") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = roaster,
+                onValueChange = { roaster = it },
+                label = { Text(strings.roasterLabel) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Method selector (Espresso / Filter with icons)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedMode == BrewMode.ESPRESSO,
+                    onClick = { selectedMode = BrewMode.ESPRESSO },
+                    leadingIcon = {
+                        Icon(PortafilterIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(strings.modeEspresso) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = selectedMode == BrewMode.FILTER,
+                    onClick = { selectedMode = BrewMode.FILTER },
+                    leadingIcon = {
+                        Icon(Icons.Filled.FilterAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(strings.modeFilter) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Drink Type (when Espresso)
+            if (selectedMode == BrewMode.ESPRESSO) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DrinkType.entries.forEach { drink ->
+                        FilterChip(
+                            selected = selectedDrink == drink,
+                            onClick = { selectedDrink = drink },
+                            label = { Text(drink.label, maxLines = 1) }
+                        )
+                    }
+                }
+                if (selectedDrink.usesMilk) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MilkType.entries.filter { it != MilkType.NONE }.forEach { milk ->
+                            FilterChip(
+                                selected = selectedMilk == milk,
+                                onClick = { selectedMilk = milk },
+                                label = { Text(milk.label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Taste + Favorite row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    ExtractionLevel.UNDER,
+                    ExtractionLevel.BALANCED,
+                    ExtractionLevel.OVER
+                ).forEach { level ->
+                    FilterChip(
+                        selected = selectedExtraction == level,
+                        onClick = { selectedExtraction = level },
+                        label = { Text(strings.extractionShortLabel(level), maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                IconButton(onClick = { isFavorite = !isFavorite }) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = strings.favoriteLabel,
+                        tint = if (isFavorite) GoldStarColor else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Date & Time
+            DateTimeEditorRow(
+                epochMillis = createdAt,
+                onChange = { createdAt = it }
+            )
+
+            // Notes
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text(strings.notesLabel) },
+                placeholder = { Text(strings.notesPlaceholder) },
+                minLines = 2,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    onSave(
+                        shopName,
+                        coffeeName,
+                        roaster,
+                        selectedMode,
+                        selectedDrink,
+                        if (selectedDrink.usesMilk) selectedMilk else MilkType.NONE,
+                        selectedExtraction,
+                        isFavorite,
+                        notes,
+                        createdAt
+                    )
+                },
+                enabled = shopName.isNotBlank() || coffeeName.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(strings.saveNotesCta)
             }
 
             Spacer(Modifier.height(18.dp))
