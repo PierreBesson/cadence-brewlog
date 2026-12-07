@@ -68,7 +68,7 @@ class BrewLedgerApplication : Application() {
     }
 
     val googleAuthManager: GoogleAuthManager by lazy {
-        GoogleAuthManager(this)
+        GoogleAuthManager(this) { syncPreferences.state.value.accountEmail }
     }
 
     val sheetsApiClient: GoogleSheetsApiClient by lazy {

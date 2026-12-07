@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
@@ -61,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brewledger.app.backup.AppBackupSnapshot
 import com.brewledger.app.sync.SyncConfigState
@@ -85,6 +88,7 @@ fun GoogleSyncSheet(
     onToggleAutoSync: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onReconnect: () -> Unit,
+    onSwitchAccount: () -> Unit = {},
     onRecreateSpreadsheet: () -> Unit,
     onLinkExistingSpreadsheet: (String) -> Unit = {},
     onOpenSpreadsheet: (String) -> Unit,
@@ -411,7 +415,7 @@ fun GoogleSyncSheet(
             }
 
             // Connected Spreadsheet & Sync Actions
-            if (syncConfig.isAutoSyncEnabled || syncConfig.spreadsheetId != null) {
+            if (syncConfig.isAutoSyncEnabled || syncConfig.spreadsheetId != null || !syncConfig.accountEmail.isNullOrBlank()) {
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -425,6 +429,28 @@ fun GoogleSyncSheet(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (!syncConfig.accountEmail.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = syncConfig.accountEmail,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
                         Text(
                             text = syncConfig.spreadsheetTitle ?: "BrewLog — Coffee Dial-In Ledger",
                             style = MaterialTheme.typography.titleSmall,
@@ -499,6 +525,55 @@ fun GoogleSyncSheet(
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isFr) "Ouvrir Sheet" else if (isZh) "打开表格" else "Open Sheet")
                                 }
+                            }
+                        }
+
+                        // Switch Google account & Disconnect buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onSwitchAccount,
+                                enabled = !isSyncing,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwitchAccount,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isFr -> "Changer de compte"
+                                        isZh -> "切换账号"
+                                        else -> "Switch account"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onDisconnect,
+                                enabled = !isSyncing,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LinkOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isFr -> "Déconnecter"
+                                        isZh -> "断开连接"
+                                        else -> "Disconnect"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 

@@ -1,6 +1,7 @@
 package com.brewledger.app
 
 import android.Manifest
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -480,12 +481,16 @@ fun BrewLedgerApp(
         }
     }
 
+    var pendingGoogleAccountEmail by remember { mutableStateOf<String?>(null) }
+
     val authConsentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
+        val chosenEmail = pendingGoogleAccountEmail ?: syncConfig.accountEmail
+        pendingGoogleAccountEmail = null
         if (activityResult.resultCode == Activity.RESULT_OK) {
             when (val res = googleAuthManager.handleAuthorizationResultIntent(activityResult.data)) {
-                is GoogleAuthResult.Authorized -> viewModel.enableAutoSyncAfterAuth()
+                is GoogleAuthResult.Authorized -> viewModel.enableAutoSyncAfterAuth(chosenEmail)
                 is GoogleAuthResult.Error -> viewModel.reportSyncError(res.message)
                 is GoogleAuthResult.NeedsConsent -> viewModel.reportSyncError("Additional Google consent required.")
             }
@@ -494,16 +499,53 @@ fun BrewLedgerApp(
         }
     }
 
-    fun startGoogleAuthFlow() {
+    fun authorizeGoogleAccount(accountEmail: String?) {
+        pendingGoogleAccountEmail = accountEmail
         coroutineScope.launch {
-            when (val res = googleAuthManager.requestAuthorization()) {
-                is GoogleAuthResult.Authorized -> viewModel.enableAutoSyncAfterAuth()
+            when (val res = googleAuthManager.requestAuthorization(accountEmail)) {
+                is GoogleAuthResult.Authorized -> {
+                    pendingGoogleAccountEmail = null
+                    viewModel.enableAutoSyncAfterAuth(accountEmail)
+                }
                 is GoogleAuthResult.NeedsConsent -> {
                     val req = IntentSenderRequest.Builder(res.pendingIntent.intentSender).build()
                     authConsentLauncher.launch(req)
                 }
-                is GoogleAuthResult.Error -> viewModel.reportSyncError(res.message)
+                is GoogleAuthResult.Error -> {
+                    pendingGoogleAccountEmail = null
+                    viewModel.reportSyncError(res.message)
+                }
             }
+        }
+    }
+
+    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val selectedEmail = activityResult.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            if (!selectedEmail.isNullOrBlank()) {
+                authorizeGoogleAccount(selectedEmail)
+            } else {
+                viewModel.reportSyncError("No Google account selected.")
+            }
+        } else {
+            // User cancelled account picker — do not overwrite existing error/status
+        }
+    }
+
+    fun startGoogleAuthFlow(forceAccountPicker: Boolean = false) {
+        val currentEmail = syncConfig.accountEmail
+        if (forceAccountPicker || currentEmail.isNullOrBlank()) {
+            try {
+                googleAccountPickerLauncher.launch(
+                    googleAuthManager.createAccountPickerIntent(currentEmail)
+                )
+            } catch (_: Exception) {
+                authorizeGoogleAccount(currentEmail)
+            }
+        } else {
+            authorizeGoogleAccount(currentEmail)
         }
     }
 
@@ -575,10 +617,11 @@ fun BrewLedgerApp(
             pendingRestoreBackup = pendingRestoreBackup,
             onDismiss = { showSyncSheet = false },
             onToggleAutoSync = { enabled ->
-                if (enabled) startGoogleAuthFlow() else viewModel.disableAutoSync()
+                if (enabled) startGoogleAuthFlow(forceAccountPicker = false) else viewModel.disableAutoSync()
             },
             onSyncNow = { viewModel.triggerManualSync(showSnackbarOnSuccess = true) },
-            onReconnect = { startGoogleAuthFlow() },
+            onReconnect = { startGoogleAuthFlow(forceAccountPicker = false) },
+            onSwitchAccount = { startGoogleAuthFlow(forceAccountPicker = true) },
             onRecreateSpreadsheet = { viewModel.recreateSpreadsheet() },
             onLinkExistingSpreadsheet = { rawInput -> viewModel.linkExistingSpreadsheet(rawInput) },
             onOpenSpreadsheet = { url ->
@@ -588,7 +631,12 @@ fun BrewLedgerApp(
                     viewModel.reportSyncError("No browser or Google Sheets app found to open link.")
                 }
             },
-            onDisconnect = { viewModel.disconnectGoogleSheets() },
+            onDisconnect = {
+                val disconnectedEmail = syncConfig.accountEmail
+                viewModel.disconnectGoogleSheets {
+                    googleAuthManager.signOutAndRevoke(disconnectedEmail)
+                }
+            },
             onExportJson = {
                 createJsonBackupLauncher.launch("cadence-backup-${backupDateStamp()}.json")
             },

@@ -1277,16 +1277,39 @@ class BrewLedgerViewModel(
 
     // ---- Google Sheets Auto-Sync Actions ----
 
-    fun enableAutoSyncAfterAuth() {
-        syncConfigStore?.update {
-            it.copy(
-                isAutoSyncEnabled = true,
-                syncStatus = SyncStatus.IDLE,
-                lastErrorMessage = null
-            )
+    fun enableAutoSyncAfterAuth(accountEmail: String? = null) {
+        viewModelScope.launch {
+            val previousEmail = syncConfig.value.accountEmail
+            val normalizedNewEmail = accountEmail?.trim()?.takeIf { it.isNotBlank() }
+            val isSwitchingAccount = normalizedNewEmail != null &&
+                !previousEmail.isNullOrBlank() &&
+                !normalizedNewEmail.equals(previousEmail, ignoreCase = true)
+
+            if (isSwitchingAccount) {
+                syncScheduler?.cancelAllSyncWork()
+                repository.resetAllSyncMetadata()
+            }
+
+            syncConfigStore?.update { current ->
+                if (isSwitchingAccount) {
+                    SyncConfigState(
+                        isAutoSyncEnabled = true,
+                        accountEmail = normalizedNewEmail,
+                        syncStatus = SyncStatus.IDLE,
+                        lastErrorMessage = null
+                    )
+                } else {
+                    current.copy(
+                        isAutoSyncEnabled = true,
+                        accountEmail = normalizedNewEmail ?: current.accountEmail,
+                        syncStatus = SyncStatus.IDLE,
+                        lastErrorMessage = null
+                    )
+                }
+            }
+            syncScheduler?.schedulePeriodicSync()
+            triggerManualSync(showSnackbarOnSuccess = true)
         }
-        syncScheduler?.schedulePeriodicSync()
-        triggerManualSync(showSnackbarOnSuccess = true)
     }
 
     fun disableAutoSync() {
@@ -1399,9 +1422,10 @@ class BrewLedgerViewModel(
         }
     }
 
-    fun disconnectGoogleSheets() {
+    fun disconnectGoogleSheets(onRevoke: (suspend () -> Unit)? = null) {
         viewModelScope.launch {
             syncScheduler?.cancelAllSyncWork()
+            runCatching { onRevoke?.invoke() }
             repository.resetAllSyncMetadata()
             syncConfigStore?.clearConnection()
             _snackbarMessage.value = "Disconnected from Google Sheets (your spreadsheet remains in Drive)"

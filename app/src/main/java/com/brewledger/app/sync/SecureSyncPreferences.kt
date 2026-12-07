@@ -30,6 +30,7 @@ enum class SyncStatus {
 @Serializable
 data class SyncConfigState(
     val isAutoSyncEnabled: Boolean = false,
+    val accountEmail: String? = null,
     val spreadsheetId: String? = null,
     val spreadsheetUrl: String? = null,
     val spreadsheetTitle: String? = null,
