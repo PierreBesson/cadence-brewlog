@@ -549,8 +549,46 @@ fun BrewLedgerApp(
         }
     }
 
-    var isAppResumed by remember { mutableStateOf(false) }
+    var isAppResumed by remember {
+        mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        )
+    }
     var showQuickCoffeeShopSheet by rememberSaveable { mutableStateOf(false) }
+    var lastCrashLog by remember {
+        mutableStateOf((context.applicationContext as? BrewLedgerApplication)?.consumeLastCrashLog())
+    }
+
+    if (!lastCrashLog.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = { lastCrashLog = null },
+            title = { Text("Previous Crash Log") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        text = lastCrashLog.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Cadence Crash", lastCrashLog))
+                        lastCrashLog = null
+                    }
+                ) { Text("Copy & Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashLog = null }) { Text("Dismiss") }
+            }
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -578,7 +616,9 @@ fun BrewLedgerApp(
     LaunchedEffect(isAppResumed, selectedTab, meticulousConfig.isEnabled, meticulousConfig.baseUrl) {
         if (isAppResumed && selectedTab == BrewTab.BREW && meticulousConfig.isEnabled && meticulousConfig.baseUrl.isNotBlank()) {
             viewModel.startMeticulousMonitoringIfEnabled()
-        } else {
+        } else if (meticulousLiveState.status != com.brewledger.app.meticulous.MeticulousConnectionStatus.DISABLED &&
+            meticulousLiveState.status != com.brewledger.app.meticulous.MeticulousConnectionStatus.DISCONNECTED
+        ) {
             viewModel.stopMeticulousMonitoring()
         }
     }

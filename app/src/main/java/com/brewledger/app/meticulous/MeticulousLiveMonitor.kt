@@ -68,6 +68,11 @@ class MeticulousLiveMonitor(
     private var lastObservedShotId: String? = null
     private var lastWsAttemptMillis: Long = 0L
 
+    private val teardownScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val monitorExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ ->
+        _liveState.value = _liveState.value.copy(status = MeticulousConnectionStatus.DISCONNECTED)
+    }
+
     fun notifyUserActivity() {
         lastActivityMillis = System.currentTimeMillis()
     }
@@ -92,7 +97,7 @@ class MeticulousLiveMonitor(
         lastObservedWeightGrams = 0.0
         _liveState.value = MeticulousLiveState(status = MeticulousConnectionStatus.CONNECTING)
 
-        monitorJob = scope.launch(Dispatchers.IO) {
+        monitorJob = scope.launch(Dispatchers.IO + monitorExceptionHandler) {
             // Initial device handshake & baseline last-shot ID
             val deviceInfo = apiClient.getDeviceInfo(validBase).getOrNull()
             if (!isActive || sessionGeneration.get() != generation) return@launch
@@ -203,9 +208,11 @@ class MeticulousLiveMonitor(
     private fun teardownSockets() {
         val ws = activeWebSocket
         activeWebSocket = null
-        runCatching { ws?.close(1000, "Stopped") }
-        runCatching { wsClient.connectionPool.evictAll() }
-        apiClient.evictIdleConnections()
+        teardownScope.launch {
+            runCatching { ws?.close(1000, "Stopped") }
+            runCatching { wsClient.connectionPool.evictAll() }
+            runCatching { apiClient.evictIdleConnections() }
+        }
     }
 
     private fun isMachineHeatingOrReady(state: MeticulousLiveState): Boolean {

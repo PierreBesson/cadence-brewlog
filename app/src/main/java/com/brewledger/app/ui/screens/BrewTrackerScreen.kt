@@ -407,8 +407,10 @@ fun BrewTrackerScreen(
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
-                        awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        onMeticulousUserActivity()
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                        if (event.changes.isNotEmpty()) {
+                            onMeticulousUserActivity()
+                        }
                     }
                 }
             }

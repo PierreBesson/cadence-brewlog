@@ -28,7 +28,36 @@ import com.brewledger.app.update.AppUpdateManager
 class BrewLedgerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         BeanLocalizer.initialize(this)
+    }
+
+    private fun installCrashRecorder() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val trace = android.util.Log.getStackTraceString(throwable)
+                getSharedPreferences(CRASH_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LAST_CRASH, trace.take(4_000))
+                    .commit()
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    fun consumeLastCrashLog(): String? {
+        val prefs = getSharedPreferences(CRASH_PREFS, MODE_PRIVATE)
+        val trace = prefs.getString(KEY_LAST_CRASH, null)
+        if (trace != null) {
+            prefs.edit().remove(KEY_LAST_CRASH).apply()
+        }
+        return trace
+    }
+
+    companion object {
+        private const val CRASH_PREFS = "cadence_crash_log"
+        private const val KEY_LAST_CRASH = "last_crash_trace"
     }
 
     val database: BrewLedgerDatabase by lazy {
