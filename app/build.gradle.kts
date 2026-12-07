@@ -14,8 +14,8 @@ android {
         applicationId = "com.brewlog.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 12703
-        versionName = (project.findProperty("appVersionName") as String?) ?: "1.27.3"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 12704
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.27.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

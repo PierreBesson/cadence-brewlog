@@ -625,15 +625,16 @@ fun BrewLedgerApp(
 
     if (showQuickCoffeeShopSheet) {
         val recentCoffeeShops = remember(allBrews) {
-            allBrews
+            val logged = allBrews
                 .filter {
                     com.brewledger.app.data.BrewLocationType.fromNameOrDefault(it.locationType) ==
                         com.brewledger.app.data.BrewLocationType.COFFEE_SHOP
                 }
                 .map { it.locationName.trim() }
                 .filter { it.isNotBlank() }
-                .distinct()
-                .take(8)
+            (logged + com.brewledger.app.ui.screens.DEFAULT_COFFEE_SHOPS)
+                .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+                .take(16)
         }
         com.brewledger.app.ui.screens.QuickCoffeeShopLogSheet(
             recentCoffeeShops = recentCoffeeShops,

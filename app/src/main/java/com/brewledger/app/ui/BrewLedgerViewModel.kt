@@ -103,7 +103,7 @@ data class ActiveBrewState(
     val timeSeconds: Double = 28.0,
     val temperatureCelsius: Double = 91.0,
     val frozenDose: Boolean = false,
-    val puckPrepTags: Set<String> = setOf("Hog"),
+    val puckPrepTags: Set<String> = setOf("WDT"),
     val extractionLevel: ExtractionLevel = ExtractionLevel.BALANCED,
     val sweetness: Int = 0,
     val clarity: Int = 0,

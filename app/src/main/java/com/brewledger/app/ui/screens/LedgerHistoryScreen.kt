@@ -1634,6 +1634,20 @@ private fun BrewDetailSheet(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DEFAULT_COFFEE_SHOPS.forEach { shop ->
+                            FilterChip(
+                                selected = editedLocationName.equals(shop, ignoreCase = true),
+                                onClick = { editedLocationName = shop },
+                                label = { Text(shop, maxLines = 1) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1885,6 +1899,16 @@ private fun DateTimeEditorRow(
         }
     }
 }
+
+internal val DEFAULT_COFFEE_SHOPS = listOf(
+    "Clove, Paris",
+    "Motors, Paris",
+    "Tiba, Paris",
+    "Tanat, Paris",
+    "Terre de café, Paris",
+    "Tactile, Paris",
+    "L'arbre à café, Paris"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
