@@ -179,6 +179,73 @@ import java.util.Locale
 
 private val PUCK_PREP_OPTIONS = listOf("WDT", "Hog", "Cold Portafilter")
 
+data class BrewMeticulousUi(
+    val meticulousConfig: MeticulousConfigState = MeticulousConfigState(),
+    val meticulousLiveState: MeticulousLiveState = MeticulousLiveState(),
+    val isLoadingMeticulous: Boolean = false,
+    val filterAutoStartArmed: Boolean = false,
+    val meticulousShotPrepActive: Boolean = false,
+    val onPullLastMeticulousShot: () -> Unit = {},
+    val onPullLastPourOver: () -> Unit = {},
+    val onOpenMeticulousImport: () -> Unit = {},
+    val onClearPendingShotTelemetry: () -> Unit = {},
+    val onTareMeticulousScale: () -> Unit = {},
+    val onApplyMeasuredWeightToDose: () -> Unit = {},
+    val onToggleFilterAutoStart: () -> Unit = {},
+    val onPourScheduleChanged: (List<PourStep>) -> Unit = {},
+    val onPrepareMeticulousShot: (ShotProfileEntity) -> Unit = {},
+    val onPushToBrewMeticulous: () -> Unit = {},
+    val onStopMeticulousShot: () -> Unit = {},
+    val onCancelMeticulousShotPrep: () -> Unit = {},
+    val onWakeMeticulous: () -> Unit = {},
+    val onMeticulousUserActivity: () -> Unit = {}
+)
+
+data class BrewTrackerCallbacks(
+    val onUpdateAlertSettings: (AlertSettings) -> Unit,
+    val onApplyNextDialInTip: (NextDialInTip) -> Unit,
+    val onDismissNextDialInTip: () -> Unit,
+    val onSaveNextDialInTip: (NextDialInTip?) -> Unit,
+    val onNavigateToPourSchedule: () -> Unit,
+    val onSelectBean: (CoffeeBeanEntity) -> Unit,
+    val onNavigateToBeans: () -> Unit,
+    val onSelectShotProfile: (ShotProfileEntity) -> Unit,
+    val onSaveShotProfile: (ShotProfileEntity, Boolean) -> Unit,
+    val onDeleteShotProfile: (ShotProfileEntity) -> Unit,
+    val onReorderShotProfiles: (List<Long>) -> Unit = {},
+    val onSelectPressureProfile: (PressureProfile) -> Unit,
+    val onSelectDrinkType: (DrinkType) -> Unit,
+    val onSelectMilkType: (MilkType) -> Unit,
+    val onSelectFilterDripper: (FilterDripper) -> Unit,
+    val onSelectFilterPaper: (FilterPaper) -> Unit,
+    val onUpdatePourCount: (Int) -> Unit,
+    val onUpdateGrindSize: (String) -> Unit,
+    val onStepGrindSize: (Double) -> Unit,
+    val onUpdateDose: (Double) -> Unit,
+    val onUpdateYield: (Double) -> Unit,
+    val onApplyRatio: (Double) -> Unit,
+    val onUpdatePreInfusion: (Double) -> Unit,
+    val onUpdateTime: (Double) -> Unit,
+    val onUpdateTemp: (Double) -> Unit,
+    val onToggleFrozenDose: () -> Unit,
+    val onTogglePuckPrepTag: (String) -> Unit,
+    val onSelectExtraction: (ExtractionLevel) -> Unit,
+    val onApplySuggestedTweak: (SuggestedTweak, String) -> Unit,
+    val onSetSensoryScore: (String, Int) -> Unit,
+    val onToggleFavorite: () -> Unit,
+    val onToggleDialedIn: () -> Unit,
+    val onUpdateDryAroma: (String) -> Unit,
+    val onUpdateNotes: (String) -> Unit,
+    val onUpdateTds: (String) -> Unit,
+    val onPrimaryTimerAction: () -> Unit,
+    val onStopTimer: () -> Unit,
+    val onResetTimer: () -> Unit,
+    val onDismissStirReminder: () -> Unit,
+    val onGoToEvaluation: () -> Unit,
+    val onGoToExtraction: () -> Unit,
+    val onLogShot: () -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrewTrackerScreen(
@@ -187,87 +254,19 @@ fun BrewTrackerScreen(
     shotProfiles: List<ShotProfileEntity>,
     alertEngine: BrewAlertEngine,
     alertSettings: AlertSettings,
-    onUpdateAlertSettings: (AlertSettings) -> Unit,
     customPourSchedule: List<SavedPourStep>?,
     nextDialInTip: NextDialInTip?,
-    onApplyNextDialInTip: (NextDialInTip) -> Unit,
-    onDismissNextDialInTip: () -> Unit,
-    onSaveNextDialInTip: (NextDialInTip?) -> Unit,
-    onNavigateToPourSchedule: () -> Unit,
-    onSelectBean: (CoffeeBeanEntity) -> Unit,
-    onNavigateToBeans: () -> Unit,
-    onSelectShotProfile: (ShotProfileEntity) -> Unit,
-    onSaveShotProfile: (ShotProfileEntity, Boolean) -> Unit,
-    onDeleteShotProfile: (ShotProfileEntity) -> Unit,
-    onReorderShotProfiles: (List<Long>) -> Unit = {},
-    onSelectPressureProfile: (PressureProfile) -> Unit,
-    onSelectDrinkType: (DrinkType) -> Unit,
-    onSelectMilkType: (MilkType) -> Unit,
-    onSelectFilterDripper: (FilterDripper) -> Unit,
-    onSelectFilterPaper: (FilterPaper) -> Unit,
-    onUpdatePourCount: (Int) -> Unit,
-    onUpdateGrindSize: (String) -> Unit,
-    onStepGrindSize: (Double) -> Unit,
-    onUpdateDose: (Double) -> Unit,
-    onUpdateYield: (Double) -> Unit,
-    onApplyRatio: (Double) -> Unit,
-    onUpdatePreInfusion: (Double) -> Unit,
-    onUpdateTime: (Double) -> Unit,
-    onUpdateTemp: (Double) -> Unit,
-    onToggleFrozenDose: () -> Unit,
-    onTogglePuckPrepTag: (String) -> Unit,
-    onSelectExtraction: (ExtractionLevel) -> Unit,
-    onApplySuggestedTweak: (SuggestedTweak, String) -> Unit,
-    onSetSensoryScore: (String, Int) -> Unit,
-    onToggleFavorite: () -> Unit,
-    onToggleDialedIn: () -> Unit,
-    onUpdateDryAroma: (String) -> Unit,
-    onUpdateNotes: (String) -> Unit,
-    onUpdateCooledNotes: (String) -> Unit,
-    onUpdateTds: (String) -> Unit,
-    onPrimaryTimerAction: () -> Unit,
-    onStopTimer: () -> Unit,
-    onResetTimer: () -> Unit,
-    onDismissStirReminder: () -> Unit,
-    onGoToEvaluation: () -> Unit,
-    onGoToExtraction: () -> Unit,
-    onLogShot: () -> Unit,
-    meticulousConfig: MeticulousConfigState = MeticulousConfigState(),
-    meticulousLiveState: MeticulousLiveState = MeticulousLiveState(),
-    isLoadingMeticulous: Boolean = false,
-    filterAutoStartArmed: Boolean = false,
-    onPullLastMeticulousShot: () -> Unit = {},
-    onPullLastPourOver: () -> Unit = {},
-    onOpenMeticulousImport: () -> Unit = {},
-    onClearPendingShotTelemetry: () -> Unit = {},
-    onTareMeticulousScale: () -> Unit = {},
-    onApplyMeasuredWeightToDose: () -> Unit = {},
-    onToggleFilterAutoStart: () -> Unit = {},
-    onPourScheduleChanged: (List<PourStep>) -> Unit = {},
-    meticulousShotPrepActive: Boolean = false,
-    onPrepareMeticulousShot: (ShotProfileEntity) -> Unit = {},
-    onPushToBrewMeticulous: () -> Unit = {},
-    onStopMeticulousShot: () -> Unit = {},
-    onCancelMeticulousShotPrep: () -> Unit = {},
-    onWakeMeticulous: () -> Unit = {},
-    onMeticulousUserActivity: () -> Unit = {},
-    recentCoffeeShops: List<String> = emptyList(),
-    onSelectLocationType: (BrewLocationType) -> Unit = {},
-    onUpdateLocationName: (String) -> Unit = {},
+    meticulous: BrewMeticulousUi = BrewMeticulousUi(),
+    callbacks: BrewTrackerCallbacks,
     modifier: Modifier = Modifier
-) {
+) = with(callbacks) { with(meticulous) {
     val strings = LocalStrings.current
     val context = LocalContext.current
-    val shelfBeans = remember(beans) { beans.filter { it.isOnShelf } }
     val selectedBean = beans.firstOrNull { it.id == state.selectedBeanId }
     val selectedProfile = remember(shotProfiles, state.selectedProfileKey) {
         shotProfiles.firstOrNull { it.profileKey == state.selectedProfileKey }
     }
     val isFilter = state.brewMode == BrewMode.FILTER
-    var beanMenuExpanded by remember { mutableStateOf(false) }
-    var sensoryExpanded by remember { mutableStateOf(false) }
-    var technicalExpanded by remember { mutableStateOf(false) }
-    var editingProfile by remember { mutableStateOf<ShotProfileEntity?>(null) }
 
     val resolvedPourSchedule = remember(state.yieldGrams, state.pourCount, customPourSchedule) {
         PourSchedulePreferences.resolveSchedule(state.yieldGrams, state.pourCount, customPourSchedule)
@@ -338,28 +337,8 @@ fun BrewTrackerScreen(
         }
     }
 
-    val speechLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrEmpty()) {
-                val combined = if (state.tastingNotes.isBlank()) {
-                    spoken
-                } else {
-                    "${state.tastingNotes.trimEnd()} $spoken"
-                }
-                onUpdateNotes(combined)
-            }
-        }
-    }
-
     val isAtTargetWeight = expectedScaleTargetG != null &&
         kotlin.math.abs(meticulousLiveState.weightGrams - expectedScaleTargetG) <= 0.1
-    var brewOptionsExpanded by remember { mutableStateOf(false) }
 
     val selectedDiagnosis = TasteDiagnosis.fromExtraction(state.extractionLevel)
     var saveNextBrewReminder by remember(state.brewStep, selectedDiagnosis) {
@@ -394,11 +373,6 @@ fun BrewTrackerScreen(
     val scrollState = rememberScrollState()
     LaunchedEffect(state.brewStep) {
         scrollState.scrollTo(0)
-        if (state.brewStep == BrewStep.EXTRACTION) {
-            sensoryExpanded = false
-            technicalExpanded = false
-            brewOptionsExpanded = false
-        }
     }
 
     Column(
@@ -415,15 +389,151 @@ fun BrewTrackerScreen(
                 }
             }
     ) {
-    Column(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        if (state.brewStep == BrewStep.EXTRACTION) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (state.brewStep == BrewStep.EXTRACTION) {
+                BrewExtractionStepContent(
+                    state = state,
+                    beans = beans,
+                    shotProfiles = shotProfiles,
+                    alertSettings = alertSettings,
+                    selectedBean = selectedBean,
+                    selectedProfile = selectedProfile,
+                    resolvedPourSchedule = resolvedPourSchedule,
+                    nextDialInTip = nextDialInTip,
+                    isAtTargetWeight = isAtTargetWeight,
+                    targetBloomSecForRun = targetBloomSecForRun,
+                    meticulous = meticulous,
+                    callbacks = callbacks
+                )
+            } else {
+                BrewEvaluationStepContent(
+                    state = state,
+                    selectedBean = selectedBean,
+                    selectedDiagnosis = selectedDiagnosis,
+                    saveNextBrewReminder = saveNextBrewReminder,
+                    onSaveNextBrewReminderChange = { saveNextBrewReminder = it },
+                    computedNextTip = computedNextTip,
+                    callbacks = callbacks
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Sticky Bottom CTA Bar (always reachable without scrolling)
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    if (state.brewStep == BrewStep.EXTRACTION) {
+                        Button(
+                            onClick = onGoToEvaluation,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Text(
+                                text = strings.extractionCompleteCta,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onGoToExtraction,
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(50.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.backLabel)
+                            }
+                            Button(
+                                onClick = {
+                                    if (selectedDiagnosis == TasteDiagnosis.BALANCED) {
+                                        onSaveNextDialInTip(null)
+                                    } else if (saveNextBrewReminder && computedNextTip != null) {
+                                        onSaveNextDialInTip(computedNextTip)
+                                    }
+                                    onLogShot()
+                                },
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(50.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = strings.logShotCta,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrewExtractionStepContent(
+    state: ActiveBrewState,
+    beans: List<CoffeeBeanEntity>,
+    shotProfiles: List<ShotProfileEntity>,
+    alertSettings: AlertSettings,
+    selectedBean: CoffeeBeanEntity?,
+    selectedProfile: ShotProfileEntity?,
+    resolvedPourSchedule: List<PourStep>,
+    nextDialInTip: NextDialInTip?,
+    isAtTargetWeight: Boolean,
+    targetBloomSecForRun: Double,
+    meticulous: BrewMeticulousUi,
+    callbacks: BrewTrackerCallbacks
+) = with(callbacks) { with(meticulous) {
+    val strings = LocalStrings.current
+    val isFilter = state.brewMode == BrewMode.FILTER
+    val shelfBeans = remember(beans) { beans.filter { it.isOnShelf } }
+    var beanMenuExpanded by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<ShotProfileEntity?>(null) }
+    var brewOptionsExpanded by remember { mutableStateOf(false) }
+
         // Active Coffee Bean Selector Card
         Card(
             onClick = { beanMenuExpanded = true },
@@ -1113,7 +1223,43 @@ fun BrewTrackerScreen(
                 }
             }
         }
-        } else {
+} }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrewEvaluationStepContent(
+    state: ActiveBrewState,
+    selectedBean: CoffeeBeanEntity?,
+    selectedDiagnosis: TasteDiagnosis,
+    saveNextBrewReminder: Boolean,
+    onSaveNextBrewReminderChange: (Boolean) -> Unit,
+    computedNextTip: NextDialInTip?,
+    callbacks: BrewTrackerCallbacks
+) = with(callbacks) {
+    val strings = LocalStrings.current
+    val context = LocalContext.current
+    val isFilter = state.brewMode == BrewMode.FILTER
+    var sensoryExpanded by remember { mutableStateOf(false) }
+    var technicalExpanded by remember { mutableStateOf(false) }
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                val combined = if (state.tastingNotes.isBlank()) {
+                    spoken
+                } else {
+                    "${state.tastingNotes.trimEnd()} $spoken"
+                }
+                onUpdateNotes(combined)
+            }
+        }
+    }
+
         // === STEP 2: EVALUATION ===
 
         // Compact Brew Summary Card (with quick Edit tap back to Extraction)
@@ -1334,12 +1480,12 @@ fun BrewTrackerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { saveNextBrewReminder = !saveNextBrewReminder },
+                                        .clickable { onSaveNextBrewReminderChange(!saveNextBrewReminder) },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Checkbox(
                                         checked = saveNextBrewReminder,
-                                        onCheckedChange = { saveNextBrewReminder = it }
+                                        onCheckedChange = onSaveNextBrewReminderChange
                                     )
                                     Text(
                                         text = strings.saveNextBrewReminderLabel,
@@ -1660,94 +1806,6 @@ fun BrewTrackerScreen(
                 }
             }
         }
-
-        }
-
-        Spacer(Modifier.height(8.dp))
-    }
-
-    // Sticky Bottom CTA Bar (always reachable without scrolling)
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        tonalElevation = 2.dp,
-        shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                if (state.brewStep == BrewStep.EXTRACTION) {
-                    Button(
-                        onClick = onGoToEvaluation,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Text(
-                            text = strings.extractionCompleteCta,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onGoToExtraction,
-                            modifier = Modifier
-                                .weight(0.9f)
-                                .height(50.dp),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.backLabel)
-                        }
-                        Button(
-                            onClick = {
-                                if (selectedDiagnosis == TasteDiagnosis.BALANCED) {
-                                    onSaveNextDialInTip(null)
-                                } else if (saveNextBrewReminder && computedNextTip != null) {
-                                    onSaveNextDialInTip(computedNextTip)
-                                }
-                                onLogShot()
-                            },
-                            modifier = Modifier
-                                .weight(1.4f)
-                                .height(50.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = strings.logShotCta,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-    }
 }
 
 @Composable

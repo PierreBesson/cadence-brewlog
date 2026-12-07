@@ -1048,105 +1048,100 @@ fun BrewLedgerApp(
                     shotProfiles = shotProfiles,
                     alertEngine = alertEngine,
                     alertSettings = alertSettings,
-                    onUpdateAlertSettings = onUpdateAlertSettings,
                     customPourSchedule = customPourSchedule,
                     nextDialInTip = activeNextTip,
-                    onApplyNextDialInTip = { tip ->
-                        tip.suggestedGrind?.let { viewModel.updateGrindSize(it) }
-                        tip.suggestedTempC?.let { viewModel.updateTemperature(it) }
-                        tip.suggestedBloomSec?.let { viewModel.updatePreInfusionSeconds(it) }
-                        tip.suggestedYieldGrams?.let { viewModel.updateYield(it) }
-                        nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
-                        tipVersion += 1
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(strings.tipAppliedMsg)
-                        }
-                    },
-                    onDismissNextDialInTip = {
-                        nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
-                        tipVersion += 1
-                    },
-                    onSaveNextDialInTip = { tip ->
-                        if (tip != null) {
-                            nextDialInPreferences.saveTip(tip)
-                        } else {
+                    meticulous = com.brewledger.app.ui.screens.BrewMeticulousUi(
+                        meticulousConfig = meticulousConfig,
+                        meticulousLiveState = meticulousLiveState,
+                        isLoadingMeticulous = isLoadingMeticulous,
+                        filterAutoStartArmed = filterAutoStartArmed,
+                        meticulousShotPrepActive = meticulousShotPrepActive,
+                        onPullLastMeticulousShot = { viewModel.pullLastShotFromMeticulous(silentIfEmpty = false) },
+                        onPullLastPourOver = viewModel::pullLastPourOverFromMeticulous,
+                        onOpenMeticulousImport = { showMeticulousImportSheet = true },
+                        onClearPendingShotTelemetry = viewModel::clearPendingShotTelemetry,
+                        onTareMeticulousScale = viewModel::tareMeticulousScale,
+                        onApplyMeasuredWeightToDose = viewModel::applyMeasuredWeightToDose,
+                        onToggleFilterAutoStart = viewModel::toggleFilterAutoStartArmed,
+                        onPourScheduleChanged = viewModel::updateActivePourSchedule,
+                        onPrepareMeticulousShot = viewModel::prepareMeticulousShot,
+                        onPushToBrewMeticulous = viewModel::pushToBrewMeticulous,
+                        onStopMeticulousShot = viewModel::stopMeticulousShot,
+                        onCancelMeticulousShotPrep = viewModel::cancelMeticulousShotPrep,
+                        onWakeMeticulous = viewModel::wakeMeticulousConnection,
+                        onMeticulousUserActivity = viewModel::notifyMeticulousUserActivity
+                    ),
+                    callbacks = com.brewledger.app.ui.screens.BrewTrackerCallbacks(
+                        onUpdateAlertSettings = onUpdateAlertSettings,
+                        onApplyNextDialInTip = { tip ->
+                            tip.suggestedGrind?.let { viewModel.updateGrindSize(it) }
+                            tip.suggestedTempC?.let { viewModel.updateTemperature(it) }
+                            tip.suggestedBloomSec?.let { viewModel.updatePreInfusionSeconds(it) }
+                            tip.suggestedYieldGrams?.let { viewModel.updateYield(it) }
                             nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
+                            tipVersion += 1
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(strings.tipAppliedMsg)
+                            }
+                        },
+                        onDismissNextDialInTip = {
+                            nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
+                            tipVersion += 1
+                        },
+                        onSaveNextDialInTip = { tip ->
+                            if (tip != null) {
+                                nextDialInPreferences.saveTip(tip)
+                            } else {
+                                nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
+                            }
+                            tipVersion += 1
+                        },
+                        onNavigateToPourSchedule = {
+                            scrollToPourScheduleTrigger += 1
+                            selectedTab = BrewTab.BEANS
+                        },
+                        onSelectBean = { bean -> viewModel.selectBeanForBrewing(bean) },
+                        onNavigateToBeans = { selectedTab = BrewTab.BEANS },
+                        onSelectShotProfile = viewModel::selectShotProfile,
+                        onSaveShotProfile = viewModel::saveShotProfile,
+                        onDeleteShotProfile = viewModel::deleteShotProfile,
+                        onReorderShotProfiles = viewModel::reorderShotProfiles,
+                        onSelectPressureProfile = viewModel::selectPressureProfile,
+                        onSelectDrinkType = viewModel::selectDrinkType,
+                        onSelectMilkType = viewModel::selectMilkType,
+                        onSelectFilterDripper = viewModel::selectFilterDripper,
+                        onSelectFilterPaper = viewModel::selectFilterPaper,
+                        onUpdatePourCount = viewModel::updatePourCount,
+                        onUpdateGrindSize = viewModel::updateGrindSize,
+                        onStepGrindSize = viewModel::stepGrindSize,
+                        onUpdateDose = viewModel::updateDose,
+                        onUpdateYield = viewModel::updateYield,
+                        onApplyRatio = viewModel::applyTargetRatio,
+                        onUpdatePreInfusion = viewModel::updatePreInfusionSeconds,
+                        onUpdateTime = viewModel::updateTimeSeconds,
+                        onUpdateTemp = viewModel::updateTemperature,
+                        onToggleFrozenDose = viewModel::toggleFrozenDose,
+                        onTogglePuckPrepTag = viewModel::togglePuckPrepTag,
+                        onSelectExtraction = viewModel::setExtractionLevel,
+                        onApplySuggestedTweak = viewModel::applySuggestedTweak,
+                        onSetSensoryScore = viewModel::setSensoryScore,
+                        onToggleFavorite = viewModel::toggleActiveFavorite,
+                        onToggleDialedIn = viewModel::toggleActiveDialedIn,
+                        onUpdateDryAroma = viewModel::updateDryAromaNotes,
+                        onUpdateNotes = viewModel::updateTastingNotes,
+                        onUpdateTds = viewModel::updateTdsInput,
+                        onPrimaryTimerAction = viewModel::primaryTimerAction,
+                        onStopTimer = viewModel::stopShotTimer,
+                        onResetTimer = viewModel::resetShotTimer,
+                        onDismissStirReminder = viewModel::dismissStirReminder,
+                        onGoToEvaluation = viewModel::goToEvaluation,
+                        onGoToExtraction = viewModel::goToExtraction,
+                        onLogShot = {
+                            viewModel.logCurrentShot {
+                                selectedTab = BrewTab.LEDGER
+                            }
                         }
-                        tipVersion += 1
-                    },
-                    onNavigateToPourSchedule = {
-                        scrollToPourScheduleTrigger += 1
-                        selectedTab = BrewTab.BEANS
-                    },
-                    onSelectBean = { bean -> viewModel.selectBeanForBrewing(bean) },
-                    onNavigateToBeans = { selectedTab = BrewTab.BEANS },
-                    onSelectShotProfile = viewModel::selectShotProfile,
-                    onSaveShotProfile = viewModel::saveShotProfile,
-                    onDeleteShotProfile = viewModel::deleteShotProfile,
-                    onReorderShotProfiles = viewModel::reorderShotProfiles,
-                    onSelectPressureProfile = viewModel::selectPressureProfile,
-                    onSelectDrinkType = viewModel::selectDrinkType,
-                    onSelectMilkType = viewModel::selectMilkType,
-                    onSelectFilterDripper = viewModel::selectFilterDripper,
-                    onSelectFilterPaper = viewModel::selectFilterPaper,
-                    onUpdatePourCount = viewModel::updatePourCount,
-                    onUpdateGrindSize = viewModel::updateGrindSize,
-                    onStepGrindSize = viewModel::stepGrindSize,
-                    onUpdateDose = viewModel::updateDose,
-                    onUpdateYield = viewModel::updateYield,
-                    onApplyRatio = viewModel::applyTargetRatio,
-                    onUpdatePreInfusion = viewModel::updatePreInfusionSeconds,
-                    onUpdateTime = viewModel::updateTimeSeconds,
-                    onUpdateTemp = viewModel::updateTemperature,
-                    onToggleFrozenDose = viewModel::toggleFrozenDose,
-                    onTogglePuckPrepTag = viewModel::togglePuckPrepTag,
-                    onSelectExtraction = viewModel::setExtractionLevel,
-                    onApplySuggestedTweak = viewModel::applySuggestedTweak,
-                    onSetSensoryScore = viewModel::setSensoryScore,
-                    onToggleFavorite = viewModel::toggleActiveFavorite,
-                    onToggleDialedIn = viewModel::toggleActiveDialedIn,
-                    onUpdateDryAroma = viewModel::updateDryAromaNotes,
-                    onUpdateNotes = viewModel::updateTastingNotes,
-                    onUpdateCooledNotes = viewModel::updateCooledNotes,
-                    onUpdateTds = viewModel::updateTdsInput,
-                    onPrimaryTimerAction = viewModel::primaryTimerAction,
-                    onStopTimer = viewModel::stopShotTimer,
-                    onResetTimer = viewModel::resetShotTimer,
-                    onDismissStirReminder = viewModel::dismissStirReminder,
-                    onGoToEvaluation = viewModel::goToEvaluation,
-                    onGoToExtraction = viewModel::goToExtraction,
-                    onLogShot = {
-                        viewModel.logCurrentShot {
-                            selectedTab = BrewTab.LEDGER
-                        }
-                    },
-                    meticulousConfig = meticulousConfig,
-                    meticulousLiveState = meticulousLiveState,
-                    isLoadingMeticulous = isLoadingMeticulous,
-                    filterAutoStartArmed = filterAutoStartArmed,
-                    meticulousShotPrepActive = meticulousShotPrepActive,
-                    onPullLastMeticulousShot = { viewModel.pullLastShotFromMeticulous(silentIfEmpty = false) },
-                    onPullLastPourOver = viewModel::pullLastPourOverFromMeticulous,
-                    onOpenMeticulousImport = { showMeticulousImportSheet = true },
-                    onClearPendingShotTelemetry = viewModel::clearPendingShotTelemetry,
-                    onTareMeticulousScale = viewModel::tareMeticulousScale,
-                    onApplyMeasuredWeightToDose = viewModel::applyMeasuredWeightToDose,
-                    onToggleFilterAutoStart = viewModel::toggleFilterAutoStartArmed,
-                    onPrepareMeticulousShot = viewModel::prepareMeticulousShot,
-                    onPushToBrewMeticulous = viewModel::pushToBrewMeticulous,
-                    onStopMeticulousShot = viewModel::stopMeticulousShot,
-                    onCancelMeticulousShotPrep = viewModel::cancelMeticulousShotPrep,
-                    onWakeMeticulous = viewModel::wakeMeticulousConnection,
-                    onMeticulousUserActivity = viewModel::notifyMeticulousUserActivity,
-                    onPourScheduleChanged = viewModel::updateActivePourSchedule,
-                    recentCoffeeShops = remember(allBrews) {
-                        allBrews
-                            .filter { it.locationName.isNotBlank() }
-                            .map { it.locationName.trim() }
-                            .distinct()
-                    },
-                    onSelectLocationType = viewModel::setBrewLocationType,
-                    onUpdateLocationName = viewModel::updateBrewLocationName,
+                    ),
                     modifier = Modifier
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)
