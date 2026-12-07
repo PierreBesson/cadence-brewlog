@@ -174,6 +174,7 @@ data class DiscoveredMachine(
 enum class MeticulousConnectionStatus {
     DISABLED,
     DISCONNECTED,
+    STANDBY,
     CONNECTING,
     CONNECTED,
     EXTRACTING,

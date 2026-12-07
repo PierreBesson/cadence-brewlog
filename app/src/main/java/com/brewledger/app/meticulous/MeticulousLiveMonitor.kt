@@ -20,7 +20,10 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * Monitors a Meticulous Espresso machine over local Wi-Fi:
@@ -28,6 +31,9 @@ import java.util.concurrent.TimeUnit
  *    for real-time `status` sensor events (pressure, flow, weight, temperature, extracting state).
  * 2. Automatically falls back to lightweight REST polling (`/api/v1/history/current` & `/api/v1/history/last`)
  *    if WebSocket is unavailable, and emits [shotCompletedEvents] whenever an extraction completes.
+ * 3. Automatically enters [MeticulousConnectionStatus.STANDBY] after [DEFAULT_IDLE_TIMEOUT_MILLIS]
+ *    of user & machine inactivity, closing the WebSocket and evicting pooled HTTP keep-alive sockets
+ *    so the Meticulous machine can enter sleep mode cleanly.
  */
 class MeticulousLiveMonitor(
     private val apiClient: MeticulousApiClient,
@@ -49,14 +55,31 @@ class MeticulousLiveMonitor(
     private val _shotCompletedEvents = MutableSharedFlow<String?>(extraBufferCapacity = 4)
     val shotCompletedEvents: SharedFlow<String?> = _shotCompletedEvents.asSharedFlow()
 
+    private val sessionGeneration = AtomicLong(0L)
     private var monitorJob: Job? = null
+    @Volatile
     private var activeWebSocket: WebSocket? = null
+    @Volatile
     private var wasExtracting: Boolean = false
+    @Volatile
+    private var lastActivityMillis: Long = System.currentTimeMillis()
+    @Volatile
+    private var lastObservedWeightGrams: Double = 0.0
     private var lastObservedShotId: String? = null
     private var lastWsAttemptMillis: Long = 0L
 
-    fun start(scope: CoroutineScope, baseUrl: String) {
+    fun notifyUserActivity() {
+        lastActivityMillis = System.currentTimeMillis()
+    }
+
+    fun start(
+        scope: CoroutineScope,
+        baseUrl: String,
+        isKeepAwakeActive: () -> Boolean = { false },
+        idleTimeoutMillis: Long = DEFAULT_IDLE_TIMEOUT_MILLIS
+    ) {
         stop()
+        val generation = sessionGeneration.incrementAndGet()
         val validBase = apiClient.normalizeAndValidateBaseUrl(baseUrl).getOrElse { err ->
             _liveState.value = MeticulousLiveState(
                 status = MeticulousConnectionStatus.ERROR,
@@ -65,11 +88,14 @@ class MeticulousLiveMonitor(
             return
         }
 
+        lastActivityMillis = System.currentTimeMillis()
+        lastObservedWeightGrams = 0.0
         _liveState.value = MeticulousLiveState(status = MeticulousConnectionStatus.CONNECTING)
 
         monitorJob = scope.launch(Dispatchers.IO) {
             // Initial device handshake & baseline last-shot ID
             val deviceInfo = apiClient.getDeviceInfo(validBase).getOrNull()
+            if (!isActive || sessionGeneration.get() != generation) return@launch
             if (deviceInfo != null) {
                 _liveState.value = _liveState.value.copy(
                     status = MeticulousConnectionStatus.CONNECTED,
@@ -79,26 +105,45 @@ class MeticulousLiveMonitor(
                 )
             }
             lastObservedShotId = apiClient.getLastShot(validBase).getOrNull()?.id
+            if (!isActive || sessionGeneration.get() != generation) return@launch
 
             lastWsAttemptMillis = System.currentTimeMillis()
-            openSocketIo(validBase)
+            openSocketIo(validBase, generation)
 
-            // Companion polling loop: keeps connection fresh, serves as fallback if WS drops,
+            // Companion loop: enforces inactivity auto-sleep, serves as fallback if WS drops,
             // and automatically re-attempts WebSocket every 15s when the machine wakes back up.
-            while (isActive) {
+            while (isActive && sessionGeneration.get() == generation) {
                 delay(2_500L)
-                if (activeWebSocket == null) {
+                if (!isActive || sessionGeneration.get() != generation) break
+
+                val now = System.currentTimeMillis()
+                val currentState = _liveState.value
+                val machineBusy = wasExtracting ||
+                    currentState.status == MeticulousConnectionStatus.EXTRACTING ||
+                    isMachineHeatingOrReady(currentState) ||
+                    isKeepAwakeActive()
+
+                if (machineBusy) {
+                    lastActivityMillis = now
+                } else if (idleTimeoutMillis > 0L && now - lastActivityMillis >= idleTimeoutMillis) {
+                    enterStandby(generation)
+                    break
+                }
+
+                if (activeWebSocket == null && sessionGeneration.get() == generation) {
                     val current = apiClient.getCurrentShot(validBase)
+                    if (!isActive || sessionGeneration.get() != generation) break
                     if (current.isSuccess) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastWsAttemptMillis >= WS_RECONNECT_INTERVAL_MILLIS) {
-                            lastWsAttemptMillis = now
-                            openSocketIo(validBase)
+                        val pollNow = System.currentTimeMillis()
+                        if (pollNow - lastWsAttemptMillis >= WS_RECONNECT_INTERVAL_MILLIS) {
+                            lastWsAttemptMillis = pollNow
+                            openSocketIo(validBase, generation)
                         }
                         val entry = current.getOrNull()
                         if (entry != null) {
                             val latest = entry.data?.lastOrNull()
                             wasExtracting = true
+                            lastActivityMillis = pollNow
                             _liveState.value = _liveState.value.copy(
                                 status = MeticulousConnectionStatus.EXTRACTING,
                                 activeProfileName = entry.profile?.name ?: entry.name,
@@ -111,10 +156,12 @@ class MeticulousLiveMonitor(
                             )
                         } else {
                             val lastShot = apiClient.getLastShot(validBase).getOrNull()
+                            if (!isActive || sessionGeneration.get() != generation) break
                             val newId = lastShot?.id
                             if (wasExtracting || (newId != null && lastObservedShotId != null && newId != lastObservedShotId)) {
                                 wasExtracting = false
                                 lastObservedShotId = newId
+                                lastActivityMillis = pollNow
                                 _shotCompletedEvents.tryEmit(newId)
                             } else if (lastObservedShotId == null && newId != null) {
                                 lastObservedShotId = newId
@@ -135,29 +182,58 @@ class MeticulousLiveMonitor(
         }
     }
 
+    private fun enterStandby(expectedGeneration: Long) {
+        if (!sessionGeneration.compareAndSet(expectedGeneration, expectedGeneration + 1L)) return
+        teardownSockets()
+        wasExtracting = false
+        _liveState.value = MeticulousLiveState(status = MeticulousConnectionStatus.STANDBY)
+    }
+
     fun stop(disabled: Boolean = false) {
+        sessionGeneration.incrementAndGet()
         monitorJob?.cancel()
         monitorJob = null
-        activeWebSocket?.close(1000, "Stopped")
-        activeWebSocket = null
+        teardownSockets()
         wasExtracting = false
         _liveState.value = MeticulousLiveState(
             status = if (disabled) MeticulousConnectionStatus.DISABLED else MeticulousConnectionStatus.DISCONNECTED
         )
     }
 
-    private fun openSocketIo(validBase: String) {
+    private fun teardownSockets() {
+        val ws = activeWebSocket
+        activeWebSocket = null
+        runCatching { ws?.close(1000, "Stopped") }
+        runCatching { wsClient.connectionPool.evictAll() }
+        apiClient.evictIdleConnections()
+    }
+
+    private fun isMachineHeatingOrReady(state: MeticulousLiveState): Boolean {
+        val m = state.machineState.lowercase(Locale.ROOT)
+        val s = state.stageName.lowercase(Locale.ROOT)
+        return m.contains("heat") || m.contains("warm") || m.contains("click") || m.contains("ready") ||
+            s.contains("heat") || s.contains("preheat") || s.contains("click") || s.contains("ready")
+    }
+
+    private fun openSocketIo(validBase: String, generation: Long) {
+        if (sessionGeneration.get() != generation) return
         val wsUrl = validBase
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://") + "/socket.io/?EIO=4&transport=websocket"
 
         val request = Request.Builder().url(wsUrl).build()
-        activeWebSocket = wsClient.newWebSocket(request, object : WebSocketListener() {
+        val ws = wsClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                // Engine.IO server sends "0{...}" on open; we respond with "40" to join default namespace.
+                if (sessionGeneration.get() != generation) {
+                    webSocket.close(1000, "Stale session")
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (sessionGeneration.get() != generation) {
+                    webSocket.close(1000, "Stale session")
+                    return
+                }
                 when {
                     text.startsWith("0") -> {
                         // Engine.IO OPEN -> send Socket.IO CONNECT to default namespace
@@ -174,7 +250,7 @@ class MeticulousLiveMonitor(
                         )
                     }
                     text.startsWith("42") -> {
-                        handleSocketIoEvent(text.substring(2))
+                        handleSocketIoEvent(text.substring(2), generation)
                     }
                 }
             }
@@ -191,9 +267,15 @@ class MeticulousLiveMonitor(
                 }
             }
         })
+        if (sessionGeneration.get() != generation) {
+            ws.close(1000, "Stale session")
+        } else {
+            activeWebSocket = ws
+        }
     }
 
-    private fun handleSocketIoEvent(payloadJson: String) {
+    private fun handleSocketIoEvent(payloadJson: String, generation: Long) {
+        if (sessionGeneration.get() != generation) return
         try {
             val array = json.parseToJsonElement(payloadJson) as? JsonArray ?: return
             if (array.size < 2) return
@@ -205,6 +287,13 @@ class MeticulousLiveMonitor(
             val prevExtracting = wasExtracting
             wasExtracting = nowExtracting
 
+            // Reset inactivity timer if scale weight changes noticeably (> 0.3g) or machine is extracting
+            val newWeight = statusData.sensors.w
+            if (nowExtracting || abs(newWeight - lastObservedWeightGrams) > SCALE_ACTIVITY_DELTA_G) {
+                lastObservedWeightGrams = newWeight
+                lastActivityMillis = System.currentTimeMillis()
+            }
+
             _liveState.value = _liveState.value.copy(
                 status = if (nowExtracting) MeticulousConnectionStatus.EXTRACTING else MeticulousConnectionStatus.CONNECTED,
                 activeProfileName = statusData.profile.ifBlank { statusData.loadedProfile.orEmpty() },
@@ -212,13 +301,14 @@ class MeticulousLiveMonitor(
                 stageName = statusData.name,
                 pressureBar = statusData.sensors.p,
                 flowMlPerSec = if (statusData.sensors.g > 0.0) statusData.sensors.g else statusData.sensors.f,
-                weightGrams = statusData.sensors.w,
+                weightGrams = newWeight,
                 temperatureC = statusData.sensors.t,
                 elapsedSeconds = (if (statusData.profileTime > 0L) statusData.profileTime else statusData.time) / 1000.0,
                 errorMessage = null
             )
 
             if (prevExtracting && !nowExtracting) {
+                lastActivityMillis = System.currentTimeMillis()
                 _shotCompletedEvents.tryEmit(statusData.id)
             }
         } catch (_: Exception) {
@@ -228,5 +318,8 @@ class MeticulousLiveMonitor(
 
     companion object {
         private const val WS_RECONNECT_INTERVAL_MILLIS = 15_000L
+        /** Default inactivity timeout before dropping the live connection so Meticulous can sleep. */
+        const val DEFAULT_IDLE_TIMEOUT_MILLIS = 3 * 60 * 1000L
+        private const val SCALE_ACTIVITY_DELTA_G = 0.3
     }
 }

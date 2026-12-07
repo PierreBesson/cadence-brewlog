@@ -1555,10 +1555,27 @@ class BrewLedgerViewModel(
         }
     }
 
+    private fun isMeticulousKeepAwakeActive(): Boolean =
+        _activeBrew.value.isTimerRunning ||
+            _filterAutoStartArmed.value ||
+            _meticulousShotPrepActive.value
+
+    fun notifyMeticulousUserActivity() {
+        meticulousMonitor?.notifyUserActivity()
+    }
+
+    fun wakeMeticulousConnection() {
+        startMeticulousMonitoringIfEnabled()
+    }
+
     fun startMeticulousMonitoringIfEnabled() {
         val cfg = meticulousConfig.value
         if (cfg.isEnabled && cfg.baseUrl.isNotBlank()) {
-            meticulousMonitor?.start(viewModelScope, cfg.baseUrl)
+            meticulousMonitor?.start(
+                scope = viewModelScope,
+                baseUrl = cfg.baseUrl,
+                isKeepAwakeActive = ::isMeticulousKeepAwakeActive
+            )
             if (cfg.autoFillOnShotComplete) {
                 checkAndAutoPullFreshShotOnForeground()
             }
@@ -1643,9 +1660,6 @@ class BrewLedgerViewModel(
                 machineName = machineName ?: it.machineName
             )
         }
-        if (meticulousConfig.value.isEnabled && normalized.isNotBlank()) {
-            meticulousMonitor?.start(viewModelScope, normalized)
-        }
     }
 
     fun startMeticulousDiscovery() {
@@ -1697,9 +1711,6 @@ class BrewLedgerViewModel(
                     if (fw.isNotBlank()) append(" ($fw)")
                 }
                 _snackbarMessage.value = _meticulousTestMessage.value
-                if (meticulousConfig.value.isEnabled) {
-                    meticulousMonitor?.start(viewModelScope, normalized)
-                }
             }.onFailure { err ->
                 val msg = err.message ?: "Could not reach Meticulous machine"
                 _meticulousTestMessage.value = msg

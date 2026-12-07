@@ -228,29 +228,48 @@ fun LedgerHistoryScreen(
             .sortedByDescending { it.key }
     }
 
-    val recentCoffeeShops = remember(allBrews) {
-        allBrews
-            .filter { BrewLocationType.fromNameOrDefault(it.locationType) == BrewLocationType.COFFEE_SHOP }
-            .map { it.locationName.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(8)
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 84.dp),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Compact Interactive Summary Strip (tap Dialed In / Favorites to filter directly)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SummaryMetricTile(strings.totalBrewsMetric, allBrews.size.toString(), Modifier.weight(1f))
-                SummaryMetricTile(strings.dialedInMetric, dialedInCount.toString(), Modifier.weight(1f))
-                SummaryMetricTile(strings.favoritesMetric, favoriteCount.toString(), Modifier.weight(1f))
+                SummaryMetricTile(
+                    label = strings.totalBrewsMetric,
+                    value = allBrews.size.toString(),
+                    selected = uiState.filter == LedgerFilter.ALL,
+                    onClick = { onFilterChange(LedgerFilter.ALL) },
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryMetricTile(
+                    label = strings.dialedInMetric,
+                    value = dialedInCount.toString(),
+                    selected = uiState.filter == LedgerFilter.DIALED_IN,
+                    accentColor = DialedInGreen,
+                    onClick = {
+                        onFilterChange(
+                            if (uiState.filter == LedgerFilter.DIALED_IN) LedgerFilter.ALL else LedgerFilter.DIALED_IN
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryMetricTile(
+                    label = strings.favoritesMetric,
+                    value = favoriteCount.toString(),
+                    selected = uiState.filter == LedgerFilter.FAVORITES,
+                    accentColor = GoldStarColor,
+                    onClick = {
+                        onFilterChange(
+                            if (uiState.filter == LedgerFilter.FAVORITES) LedgerFilter.ALL else LedgerFilter.FAVORITES
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -666,46 +685,6 @@ fun LedgerHistoryScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
-    ExtendedFloatingActionButton(
-        onClick = { showAddCoffeeShopSheet = true },
-        icon = {
-            Icon(
-                imageVector = CoffeeShopLogoIcon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-        },
-        text = { Text(strings.locationCoffeeShop) },
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(16.dp)
-    )
-    }
-
-    if (showAddCoffeeShopSheet) {
-        QuickCoffeeShopLogSheet(
-            recentCoffeeShops = recentCoffeeShops,
-            onDismiss = { showAddCoffeeShopSheet = false },
-            onSave = { locationName, coffeeName, roaster, mode, drink, milk, extraction, isFavorite, notes, createdAt ->
-                onLogCoffeeShopDrink(
-                    locationName,
-                    coffeeName,
-                    roaster,
-                    mode,
-                    drink,
-                    milk,
-                    extraction,
-                    isFavorite,
-                    notes,
-                    createdAt
-                )
-                showAddCoffeeShopSheet = false
-            }
-        )
-    }
-
     inspectedBrew?.let { entry ->
         val latestEntry = allBrews.firstOrNull { it.id == entry.id } ?: entry
         val telemetry by remember(latestEntry.id) {
@@ -871,27 +850,40 @@ private fun TimelineBrewRow(
 private fun SummaryMetricTile(
     label: String,
     value: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    accentColor: Color = MaterialTheme.colorScheme.secondary,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.2.dp else 1.dp,
+            color = if (selected) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface
             )
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1278,9 +1270,16 @@ private fun BrewDetailSheet(
     }
     var editedLocationName by remember(brew.id, brew.locationName) { mutableStateOf(brew.locationName) }
     var editedCreatedAt by remember(brew.id, brew.createdAt) { mutableStateOf(brew.createdAt) }
+    var editedExtraction by remember(brew.id, brew.extractionLevel) {
+        mutableStateOf(ExtractionLevel.fromNameOrDefault(brew.extractionLevel))
+    }
+    var editedSweetness by remember(brew.id, brew.sweetness) { mutableStateOf(brew.sweetness) }
+    var editedClarity by remember(brew.id, brew.clarity) { mutableStateOf(brew.clarity) }
+    var editedAcidity by remember(brew.id, brew.acidity) { mutableStateOf(brew.acidity) }
+    var editedBody by remember(brew.id, brew.body) { mutableStateOf(brew.body) }
     var editedNotes by remember(brew.id, brew.tastingNotes) { mutableStateOf(brew.tastingNotes) }
     var editedCooledNotes by remember(brew.id, brew.cooledNotes) { mutableStateOf(brew.cooledNotes) }
-    val extraction = ExtractionLevel.fromNameOrDefault(brew.extractionLevel)
+    val extraction = editedExtraction
     val mode = BrewMode.fromNameOrDefault(brew.brewMethod)
     val isFilter = mode == BrewMode.FILTER
     val style = ShotStyle.fromNameOrDefault(brew.shotStyle)
@@ -1638,6 +1637,59 @@ private fun BrewDetailSheet(
                 }
             }
 
+            // Taste Diagnosis Editor
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = strings.statTaste,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        ExtractionLevel.UNDER,
+                        ExtractionLevel.BALANCED,
+                        ExtractionLevel.OVER
+                    ).forEach { level ->
+                        FilterChip(
+                            selected = TasteDiagnosis.fromExtraction(editedExtraction) == TasteDiagnosis.fromExtraction(level),
+                            onClick = { editedExtraction = level },
+                            label = {
+                                Text(
+                                    text = strings.extractionShortLabel(level),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Compact 1-5 Sensory Score Editor
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = strings.sensoryOptionalHeader,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DetailSensoryRow(strings.sweetnessLabel, editedSweetness) { s ->
+                    editedSweetness = if (editedSweetness == s) 0 else s
+                }
+                DetailSensoryRow(strings.clarityLabel, editedClarity) { s ->
+                    editedClarity = if (editedClarity == s) 0 else s
+                }
+                DetailSensoryRow(strings.acidityLabel, editedAcidity) { s ->
+                    editedAcidity = if (editedAcidity == s) 0 else s
+                }
+                DetailSensoryRow(strings.bodyLabel, editedBody) { s ->
+                    editedBody = if (editedBody == s) 0 else s
+                }
+            }
+
             OutlinedTextField(
                 value = editedNotes,
                 onValueChange = { editedNotes = it },
@@ -1666,6 +1718,11 @@ private fun BrewDetailSheet(
                                     ""
                                 },
                                 createdAt = editedCreatedAt,
+                                extractionLevel = editedExtraction.name,
+                                sweetness = editedSweetness,
+                                clarity = editedClarity,
+                                acidity = editedAcidity,
+                                body = editedBody,
                                 tastingNotes = editedNotes.trim(),
                                 cooledNotes = editedCooledNotes.trim()
                             )
@@ -1690,6 +1747,55 @@ private fun BrewDetailSheet(
             }
 
             Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun DetailSensoryRow(
+    label: String,
+    value: Int,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(84.dp)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (1..5).forEach { score ->
+                val selected = value >= score
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(score) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = score.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1782,7 +1888,7 @@ private fun DateTimeEditorRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QuickCoffeeShopLogSheet(
+internal fun QuickCoffeeShopLogSheet(
     recentCoffeeShops: List<String>,
     onDismiss: () -> Unit,
     onSave: (
@@ -1811,6 +1917,12 @@ private fun QuickCoffeeShopLogSheet(
     var notes by remember { mutableStateOf("") }
     var createdAt by remember { mutableStateOf(System.currentTimeMillis()) }
 
+    val sheetTitle = when (strings.language) {
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Noter un café"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "记录咖啡馆饮品"
+        else -> "Log Café Drink"
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -1833,7 +1945,7 @@ private fun QuickCoffeeShopLogSheet(
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
-                    text = strings.locationCoffeeShop,
+                    text = sheetTitle,
                     style = MaterialTheme.typography.headlineSmall
                 )
             }

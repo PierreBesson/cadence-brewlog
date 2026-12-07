@@ -290,7 +290,24 @@ data class AppStrings(
     val manageShelfCta: String,
     val emptyShelfTitle: String,
     val emptyShelfBody: String,
-    val browseCatalogCta: String
+    val browseCatalogCta: String,
+    // Meticulous Live Strip & UX Polish (v1.27.0)
+    val meticulousAutoStart: String,
+    val meticulousReadyForBrew: String,
+    val meticulousHeatingPrefix: String,
+    val meticulousReadyCheck: String,
+    val meticulousBrewAction: String,
+    val meticulousStopAction: String,
+    val meticulousOffline: String,
+    val meticulousSetIpHint: String,
+    val meticulousStandbyTapToWake: String,
+    val subTabBeans: String,
+    val subTabGearAndSetup: String,
+    val themeLabel: String,
+    val darkThemeLabel: String,
+    val lightThemeLabel: String,
+    val markEmptyCta: String,
+    val brewOptionsHeader: String
 )
 
 fun AppStrings.locationTypeLabel(type: BrewLocationType): String = when (type) {
@@ -667,7 +684,23 @@ val EnglishStrings = AppStrings(
     manageShelfCta = "Manage Shelf",
     emptyShelfTitle = "Your shelf is empty",
     emptyShelfBody = "Add a bag you own or pick one from the Catalog to track remaining grams.",
-    browseCatalogCta = "Browse Catalog"
+    browseCatalogCta = "Browse Catalog",
+    meticulousAutoStart = "Auto Start",
+    meticulousReadyForBrew = "Ready for brew",
+    meticulousHeatingPrefix = "Heating",
+    meticulousReadyCheck = "Ready ✓",
+    meticulousBrewAction = "Brew",
+    meticulousStopAction = "Stop",
+    meticulousOffline = "Offline",
+    meticulousSetIpHint = "Set IP in Gear & Setup",
+    meticulousStandbyTapToWake = "Standby · Tap to wake",
+    subTabBeans = "Beans",
+    subTabGearAndSetup = "Gear & Setup",
+    themeLabel = "Appearance",
+    darkThemeLabel = "Dark",
+    lightThemeLabel = "Light",
+    markEmptyCta = "Empty",
+    brewOptionsHeader = "Brew Options"
 )
 
 val FrenchStrings = AppStrings(
@@ -944,7 +977,23 @@ val FrenchStrings = AppStrings(
     manageShelfCta = "Gérer l'étagère",
     emptyShelfTitle = "Votre étagère est vide",
     emptyShelfBody = "Ajoutez un paquet ou choisissez un café du Catalogue pour suivre le poids restant.",
-    browseCatalogCta = "Parcourir le catalogue"
+    browseCatalogCta = "Parcourir le catalogue",
+    meticulousAutoStart = "Départ auto",
+    meticulousReadyForBrew = "Prêt à extraire",
+    meticulousHeatingPrefix = "Chauffe",
+    meticulousReadyCheck = "Prêt ✓",
+    meticulousBrewAction = "Extraire",
+    meticulousStopAction = "Arrêter",
+    meticulousOffline = "Hors ligne",
+    meticulousSetIpHint = "Configurer l'IP dans Matériel",
+    meticulousStandbyTapToWake = "En veille · Toucher pour réveiller",
+    subTabBeans = "Cafés",
+    subTabGearAndSetup = "Matériel & Réglages",
+    themeLabel = "Apparence",
+    darkThemeLabel = "Sombre",
+    lightThemeLabel = "Clair",
+    markEmptyCta = "Vide",
+    brewOptionsHeader = "Options d'extraction"
 )
 
 val ChineseStrings = AppStrings(
@@ -1221,7 +1270,23 @@ val ChineseStrings = AppStrings(
     manageShelfCta = "管理豆架",
     emptyShelfTitle = "豆架暂无咖啡豆",
     emptyShelfBody = "添加您手头的豆子或从目录加入，即可追踪剩余克重。",
-    browseCatalogCta = "浏览目录"
+    browseCatalogCta = "浏览目录",
+    meticulousAutoStart = "自动开始",
+    meticulousReadyForBrew = "准备就绪",
+    meticulousHeatingPrefix = "加热中",
+    meticulousReadyCheck = "已就绪 ✓",
+    meticulousBrewAction = "萃取",
+    meticulousStopAction = "停止",
+    meticulousOffline = "离线",
+    meticulousSetIpHint = "请在设备与设置中填写 IP",
+    meticulousStandbyTapToWake = "待机中 · 点击唤醒",
+    subTabBeans = "咖啡豆",
+    subTabGearAndSetup = "设备与设置",
+    themeLabel = "外观",
+    darkThemeLabel = "深色",
+    lightThemeLabel = "浅色",
+    markEmptyCta = "已喝完",
+    brewOptionsHeader = "冲煮选项"
 )
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {

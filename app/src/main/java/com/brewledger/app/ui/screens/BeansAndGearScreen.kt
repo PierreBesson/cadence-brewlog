@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -88,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.brewledger.app.data.BeanStorageState
 import com.brewledger.app.data.BrewEntryEntity
@@ -153,11 +155,14 @@ fun BeansAndGearScreen(
     onSyncMeticulousProfiles: () -> Unit = {},
     onOpenMeticulousImport: () -> Unit = {},
     onPickMeticulousShotFile: () -> Unit = {},
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    var topSection by rememberSaveable { mutableStateOf(0) } // 0 = Beans, 1 = Gear & Setup
     var activeTab by rememberSaveable { mutableStateOf(BeansViewTab.SHELF) }
     var editingBean by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
     var isCreatingNewBean by remember { mutableStateOf(false) }
@@ -291,6 +296,8 @@ fun BeansAndGearScreen(
 
     LaunchedEffect(scrollToPourScheduleTrigger) {
         if (scrollToPourScheduleTrigger > 0) {
+            topSection = 1
+            kotlinx.coroutines.delay(80)
             val totalItems = listState.layoutInfo.totalItemsCount
             if (totalItems > 0) {
                 listState.animateScrollToItem((totalItems - 2).coerceAtLeast(0))
@@ -304,6 +311,55 @@ fun BeansAndGearScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Top-level Sub-Tab Switcher: Beans | Gear & Setup
+        item(key = "top-section-switcher") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        0 to strings.subTabBeans,
+                        1 to strings.subTabGearAndSetup
+                    ).forEach { (idx, label) ->
+                        val selected = topSection == idx
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else androidx.compose.ui.graphics.Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { topSection = idx }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (topSection == 0) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -628,7 +684,8 @@ fun BeansAndGearScreen(
                     onAdjustRemainingGrams = { delta ->
                         val current = bean.remainingGrams ?: 0.0
                         onUpdateBeanRemainingGrams(bean, (current + delta).coerceAtLeast(0.0))
-                    }
+                    },
+                    onMarkEmpty = { onRemoveBeanFromShelf(bean) }
                 )
             }
         } else {
@@ -683,10 +740,48 @@ fun BeansAndGearScreen(
                 }
             }
         }
+        } else {
+        // === GEAR & SETUP SUB-TAB ===
+
+        // Appearance (Light / Dark) card (moved out of top bar for calmer header)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.themeLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isDarkTheme,
+                            onClick = { if (isDarkTheme) onToggleTheme() },
+                            label = { Text(strings.lightThemeLabel) }
+                        )
+                        FilterChip(
+                            selected = isDarkTheme,
+                            onClick = { if (!isDarkTheme) onToggleTheme() },
+                            label = { Text(strings.darkThemeLabel) }
+                        )
+                    }
+                }
+            }
+        }
 
         // Equipment & Water Chemistry Setup (Separate Espresso & Filter sections)
         item {
-            Spacer(Modifier.height(6.dp))
             Text(strings.equipmentAndWaterTitle, style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = strings.equipmentSubtitle,
@@ -1062,6 +1157,7 @@ fun BeansAndGearScreen(
                 }
             }
         }
+        }
 
         item { Spacer(Modifier.height(16.dp)) }
     }
@@ -1177,7 +1273,8 @@ private fun BeanLedgerCard(
     onBrewClick: () -> Unit,
     onEditClick: () -> Unit,
     onAddToShelfClick: () -> Unit = {},
-    onAdjustRemainingGrams: (Double) -> Unit = {}
+    onAdjustRemainingGrams: (Double) -> Unit = {},
+    onMarkEmpty: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
     val localized = BeanLocalizer.localize(bean, strings.language)
@@ -1290,6 +1387,24 @@ private fun BeanLedgerCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (isLow) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ExtractionUnderColor.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onMarkEmpty)
+                                    ) {
+                                        Text(
+                                            text = strings.markEmptyCta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ExtractionUnderColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { onAdjustRemainingGrams(-18.0) },
                                     modifier = Modifier.size(28.dp)

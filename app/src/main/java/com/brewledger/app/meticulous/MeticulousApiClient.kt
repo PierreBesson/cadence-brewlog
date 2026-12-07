@@ -28,6 +28,11 @@ class MeticulousApiClient(
         coerceInputValues = true
     }
 
+    /** Closes all idle HTTP keep-alive connections so the Meticulous machine can enter sleep mode. */
+    fun evictIdleConnections() {
+        runCatching { httpClient.connectionPool.evictAll() }
+    }
+
     /**
      * Normalizes user input (e.g., `192.168.1.42`, `meticulous.local`, `http://192.168.1.42:8080/`)
      * and enforces that plain HTTP is only allowed for private LAN IPs, localhost, or `.local` mDNS hostnames.
