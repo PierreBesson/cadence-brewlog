@@ -313,7 +313,7 @@ class SheetsSyncEngineTest {
             id = 10L, coffeeBeanId = 1L, coffeeNameSnapshot = "Ethiopia Bedaye", roasterSnapshot = "Substance Café",
             shotStyle = "CUSTOM_LEVER_BLOOM", grindSize = "17.0", doseGrams = 20.0, yieldGrams = 54.0,
             timeSeconds = 29.0, paperFilter = true, puckScreen = true,
-            locationType = com.brewledger.app.data.BrewLocationType.METICULOUS.name,
+            locationType = com.brewledger.app.data.BrewLocationType.COFFEE_SHOP.name,
             locationName = "Home Bar", meticulousShotId = "met-shot-42", hasShotGraph = true,
             createdAt = 1_760_000_045_123L, syncUuid = "brew-uuid-10"
         )
@@ -414,7 +414,7 @@ class SheetsSyncEngineTest {
         val restoredBrew = brewsB.first()
         assertEquals(restoredSub.id, restoredBrew.coffeeBeanId)
         assertEquals("CUSTOM_LEVER_BLOOM", restoredBrew.shotStyle)
-        assertEquals(com.brewledger.app.data.BrewLocationType.METICULOUS.name, restoredBrew.locationType)
+        assertEquals(com.brewledger.app.data.BrewLocationType.COFFEE_SHOP.name, restoredBrew.locationType)
         assertEquals("Home Bar", restoredBrew.locationName)
         assertEquals("met-shot-42", restoredBrew.meticulousShotId)
         assertTrue(restoredBrew.hasShotGraph)
