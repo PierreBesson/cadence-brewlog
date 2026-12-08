@@ -370,8 +370,21 @@ fun BrewTrackerScreen(
         }
     }
 
-    val isAtTargetWeight = expectedScaleTargetG != null &&
-        kotlin.math.abs(meticulousLiveState.weightGrams - expectedScaleTargetG) <= 0.1
+    // Sticky target-weight lock with hysteresis (locks <= 0.15g, holds until > 0.35g) to prevent checkmark flicker
+    var isAtTargetWeight by remember(expectedScaleTargetG) { mutableStateOf(false) }
+    LaunchedEffect(meticulousLiveState.weightGrams, expectedScaleTargetG) {
+        val target = expectedScaleTargetG
+        if (target == null) {
+            isAtTargetWeight = false
+        } else {
+            val diff = kotlin.math.abs(meticulousLiveState.weightGrams - target)
+            if (diff <= 0.15) {
+                isAtTargetWeight = true
+            } else if (diff > 0.35) {
+                isAtTargetWeight = false
+            }
+        }
+    }
 
     val selectedDiagnosis = TasteDiagnosis.fromExtraction(state.extractionLevel)
     var saveNextBrewReminder by remember(state.brewStep, selectedDiagnosis) {
@@ -930,6 +943,14 @@ private fun BrewExtractionStepContent(
             )
         }
 
+        state.pendingShotTelemetry?.let { pendingTelemetry ->
+            ShotGraphCard(
+                telemetry = pendingTelemetry,
+                isFilterBrew = isFilter,
+                onDismiss = onClearPendingShotTelemetry
+            )
+        }
+
         if (isFilter) {
             // === FILTER MODE (Pour-Over Timer, Core Params & Schedule) ===
             FilterPourTimerHeroCard(
@@ -951,14 +972,6 @@ private fun BrewExtractionStepContent(
                 meticulousConnected = isMeticulousConnected,
                 meticulousLiveState = meticulousLiveState
             )
-
-            state.pendingShotTelemetry?.let { pendingTelemetry ->
-                ShotGraphCard(
-                    telemetry = pendingTelemetry,
-                    isFilterBrew = true,
-                    onDismiss = onClearPendingShotTelemetry
-                )
-            }
         } else {
             // === ESPRESSO MODE ===
             DraggableShotProfileRow(
@@ -1001,14 +1014,6 @@ private fun BrewExtractionStepContent(
                 onUpdateYield = onUpdateYield,
                 onApplyRatio = onApplyRatio
             )
-
-            state.pendingShotTelemetry?.let { pendingTelemetry ->
-                ShotGraphCard(
-                    telemetry = pendingTelemetry,
-                    isFilterBrew = false,
-                    onDismiss = onClearPendingShotTelemetry
-                )
-            }
         }
 
         editingProfile?.let { profileToEdit ->
@@ -3365,6 +3370,19 @@ private fun MeticulousLiveStrip(
         shotPrepActive || isMachineHeating || isMachineClickToStart || isExtracting
         )
 
+    var autoBrewArmed by remember { mutableStateOf(false) }
+    var showAutoBrewDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(autoBrewArmed, isReadyToBrew, isExtracting, showLiveShotLine) {
+        if (isExtracting || !showLiveShotLine) {
+            autoBrewArmed = false
+            showAutoBrewDialog = false
+        } else if (autoBrewArmed && isReadyToBrew) {
+            autoBrewArmed = false
+            showAutoBrewDialog = false
+            onPushToBrew()
+        }
+    }
+
     val startableMeticulousProfile = selectedProfile?.takeIf {
         !isFilterMode && isConnected && !isExtracting && !it.meticulousProfileId.isNullOrBlank()
     }
@@ -3702,29 +3720,62 @@ private fun MeticulousLiveStrip(
                                 )
                             }
                         } else {
-                            // Push to Brew button — greyed out until ready
-                            Button(
-                                onClick = onPushToBrew,
-                                enabled = isReadyToBrew,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DialedInGreen,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Text(
-                                    text = strings.meticulousBrewAction,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            if (isReadyToBrew) {
+                                Button(
+                                    onClick = onPushToBrew,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DialedInGreen,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text(
+                                        text = strings.meticulousBrewAction,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                // Offer AutoBrew while machine is heating / not yet ready
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (autoBrewArmed) {
+                                            autoBrewArmed = false
+                                        } else {
+                                            autoBrewArmed = true
+                                            showAutoBrewDialog = true
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    colors = if (autoBrewArmed) {
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = ExtractionUnderColor.copy(alpha = 0.22f),
+                                            contentColor = ExtractionUnderColor
+                                        )
+                                    } else {
+                                        ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text(
+                                        text = if (autoBrewArmed) "AutoBrew ✓" else "AutoBrew",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                             if (shotPrepActive) {
                                 IconButton(
-                                    onClick = onCancelShotPrep,
+                                    onClick = {
+                                        autoBrewArmed = false
+                                        onCancelShotPrep()
+                                    },
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(
@@ -3738,6 +3789,31 @@ private fun MeticulousLiveStrip(
                         }
                     }
                 }
+            }
+
+            if (showAutoBrewDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showAutoBrewDialog = false },
+                    title = { Text("AutoBrew Armed") },
+                    text = {
+                        Text("Extraction will start automatically as soon as the Meticulous finishes heating and is ready. Make sure your portafilter and cup are in place.")
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = { showAutoBrewDialog = false }) {
+                            Text("OK")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                autoBrewArmed = false
+                                showAutoBrewDialog = false
+                            }
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
 
             // Espresso Two-Way Profile Sync: warn when machine's loaded profile differs from selected Cadence profile
