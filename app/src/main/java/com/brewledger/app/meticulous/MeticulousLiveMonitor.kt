@@ -67,6 +67,8 @@ class MeticulousLiveMonitor(
     private var lastObservedWeightGrams: Double = 0.0
     private var lastObservedShotId: String? = null
     private var lastWsAttemptMillis: Long = 0L
+    private val liveExtractionSamples = ArrayList<ShotTelemetryPoint>(256)
+    private var lastLiveSampleElapsedSec: Double = -1.0
 
     private val teardownScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val monitorExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ ->
@@ -95,17 +97,24 @@ class MeticulousLiveMonitor(
 
         lastActivityMillis = System.currentTimeMillis()
         lastObservedWeightGrams = 0.0
+        synchronized(liveExtractionSamples) {
+            liveExtractionSamples.clear()
+            lastLiveSampleElapsedSec = -1.0
+        }
         _liveState.value = MeticulousLiveState(status = MeticulousConnectionStatus.CONNECTING)
 
         monitorJob = scope.launch(Dispatchers.IO + monitorExceptionHandler) {
-            // Initial device handshake & baseline last-shot ID
+            // Initial device handshake & baseline last-shot ID + active loaded profile
             val deviceInfo = apiClient.getDeviceInfo(validBase).getOrNull()
+            if (!isActive || sessionGeneration.get() != generation) return@launch
+            val loadedProfileName = apiClient.getLastProfile(validBase).getOrNull()?.name.orEmpty()
             if (!isActive || sessionGeneration.get() != generation) return@launch
             if (deviceInfo != null) {
                 _liveState.value = _liveState.value.copy(
                     status = MeticulousConnectionStatus.CONNECTED,
                     machineName = deviceInfo.name.ifBlank { deviceInfo.hostname },
                     firmware = deviceInfo.softwareVersion ?: deviceInfo.firmware.orEmpty(),
+                    activeProfileName = loadedProfileName.ifBlank { _liveState.value.activeProfileName },
                     errorMessage = null
                 )
             }
@@ -301,16 +310,54 @@ class MeticulousLiveMonitor(
                 lastActivityMillis = System.currentTimeMillis()
             }
 
+            val elapsedSec = (if (statusData.profileTime > 0L) statusData.profileTime else statusData.time) / 1000.0
+            val flowVal = if (statusData.sensors.g > 0.0) statusData.sensors.g else statusData.sensors.f
+            val updatedSamples: List<ShotTelemetryPoint> = synchronized(liveExtractionSamples) {
+                if (nowExtracting) {
+                    if (!prevExtracting || elapsedSec < lastLiveSampleElapsedSec - 1.0) {
+                        liveExtractionSamples.clear()
+                        lastLiveSampleElapsedSec = -1.0
+                    }
+                    if (lastLiveSampleElapsedSec < 0.0 || (elapsedSec - lastLiveSampleElapsedSec) >= LIVE_SAMPLE_INTERVAL_SEC) {
+                        if (liveExtractionSamples.size >= MAX_LIVE_SAMPLES) {
+                            liveExtractionSamples.removeAt(0)
+                        }
+                        liveExtractionSamples.add(
+                            ShotTelemetryPoint(
+                                t = elapsedSec,
+                                p = statusData.sensors.p.coerceAtLeast(0.0),
+                                f = flowVal.coerceAtLeast(0.0),
+                                w = newWeight.coerceAtLeast(0.0),
+                                temp = statusData.sensors.t.takeIf { it > 1.0 },
+                                s = statusData.name.takeIf { it.isNotBlank() }
+                            )
+                        )
+                        lastLiveSampleElapsedSec = elapsedSec
+                    }
+                    liveExtractionSamples.toList()
+                } else {
+                    if (liveExtractionSamples.isNotEmpty()) {
+                        liveExtractionSamples.clear()
+                        lastLiveSampleElapsedSec = -1.0
+                    }
+                    emptyList()
+                }
+            }
+
+            val resolvedProfile = statusData.profile.ifBlank { statusData.loadedProfile.orEmpty() }
+                .ifBlank { _liveState.value.activeProfileName }
+
             _liveState.value = _liveState.value.copy(
                 status = if (nowExtracting) MeticulousConnectionStatus.EXTRACTING else MeticulousConnectionStatus.CONNECTED,
-                activeProfileName = statusData.profile.ifBlank { statusData.loadedProfile.orEmpty() },
+                activeProfileName = resolvedProfile,
                 machineState = statusData.state.ifBlank { if (nowExtracting) "brewing" else "idle" },
                 stageName = statusData.name,
                 pressureBar = statusData.sensors.p,
-                flowMlPerSec = if (statusData.sensors.g > 0.0) statusData.sensors.g else statusData.sensors.f,
+                flowMlPerSec = flowVal,
                 weightGrams = newWeight,
                 temperatureC = statusData.sensors.t,
-                elapsedSeconds = (if (statusData.profileTime > 0L) statusData.profileTime else statusData.time) / 1000.0,
+                elapsedSeconds = elapsedSec,
+                liveSamples = updatedSamples,
                 errorMessage = null
             )
 
@@ -328,5 +375,7 @@ class MeticulousLiveMonitor(
         /** Default inactivity timeout before dropping the live connection so Meticulous can sleep. */
         const val DEFAULT_IDLE_TIMEOUT_MILLIS = 3 * 60 * 1000L
         private const val SCALE_ACTIVITY_DELTA_G = 0.3
+        private const val LIVE_SAMPLE_INTERVAL_SEC = 0.25
+        private const val MAX_LIVE_SAMPLES = 240
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -241,27 +243,50 @@ fun ShotGraphCard(
                     onScrub = { idx -> scrubbedIndex = idx }
                 )
 
-                // Pour Marker Chips for Filter
+                // Pour Marker Chips for Filter (Actual vs. Planned per pour)
+                val hasPlannedTargets = remember(pourMarkers) { pourMarkers.any { (it.targetGrams ?: 0) > 0 } }
                 if (isFilter && pourMarkers.isNotEmpty()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        pourMarkers.take(6).forEach { marker ->
+                        pourMarkers.take(8).forEachIndexed { idx, marker ->
+                            val nextTime = pourMarkers.getOrNull(idx + 1)?.timeSec ?: Double.MAX_VALUE
+                            val actualAtStepEnd = samples
+                                .lastOrNull { it.t < nextTime }
+                                ?.w
+                            val targetG = marker.targetGrams?.takeIf { it > 0 }
+                            val diffG = if (targetG != null && actualAtStepEnd != null) {
+                                actualAtStepEnd - targetG
+                            } else {
+                                null
+                            }
                             val label = buildString {
                                 append(marker.label)
                                 append(" ")
                                 append(BrewMath.formatMinSec(marker.timeSec))
+                                if (targetG != null && actualAtStepEnd != null) {
+                                    append(" · ${actualAtStepEnd.roundToInt()}/${targetG}g")
+                                } else if (targetG != null) {
+                                    append(" · ${targetG}g")
+                                }
                             }
+                            val onTarget = diffG != null && kotlin.math.abs(diffG) <= 3.5
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer
+                                color = if (onTarget) {
+                                    WeightColor.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                }
                             ) {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (onTarget) WeightColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -283,6 +308,14 @@ fun ShotGraphCard(
                     }
                     SeriesToggleChip(if (isFilter) "Water (g)" else "Weight", WeightColor, showWeight) {
                         showWeight = !showWeight
+                    }
+                    if (isFilter && hasPlannedTargets && showWeight) {
+                        Text(
+                            text = "--- Planned",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WeightColor.copy(alpha = 0.7f),
+                            maxLines = 1
+                        )
                     }
                     if (hasTemp) {
                         SeriesToggleChip("Temp", TempColor, showTemp) { showTemp = !showTemp }
@@ -382,7 +415,11 @@ private fun ShotGraphCanvas(
     val maxTime = remember(samples) { (samples.lastOrNull()?.t ?: 1.0).coerceAtLeast(1.0) }
     val maxPressure = remember(samples) { (samples.maxOfOrNull { it.p } ?: 10.0).coerceAtLeast(10.0) }
     val maxFlow = remember(samples) { (samples.maxOfOrNull { it.f } ?: 4.0).coerceAtLeast(4.0) }
-    val maxWeight = remember(samples) { (samples.maxOfOrNull { it.w } ?: 40.0).coerceAtLeast(20.0) }
+    val maxWeight = remember(samples, pourMarkers) {
+        val sampleMax = samples.maxOfOrNull { it.w } ?: 40.0
+        val plannedMax = pourMarkers.maxOfOrNull { (it.targetGrams ?: 0).toDouble() } ?: 0.0
+        maxOf(sampleMax, plannedMax, 20.0)
+    }
 
     Canvas(
         modifier = Modifier
@@ -420,7 +457,7 @@ private fun ShotGraphCanvas(
             )
         }
 
-        // Subtle vertical dashed pour-step markers for Filter brews
+        // Subtle vertical dashed pour-step markers + planned water step-ramp overlay for Filter brews
         if (pourMarkers.isNotEmpty()) {
             val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
             pourMarkers.forEach { marker ->
@@ -434,6 +471,43 @@ private fun ShotGraphCanvas(
                         pathEffect = dash
                     )
                 }
+            }
+
+            val plannedMarkers = pourMarkers.filter { (it.targetGrams ?: 0) > 0 }
+            if (showWeight && plannedMarkers.isNotEmpty()) {
+                val plannedPath = Path()
+                val plannedColor = WeightColor.copy(alpha = 0.55f)
+                var prevY = h
+                plannedPath.moveTo(0f, h)
+                plannedMarkers.forEachIndexed { idx, marker ->
+                    val targetG = (marker.targetGrams ?: 0).toDouble()
+                    val startX = ((marker.timeSec / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                    val nextTime = plannedMarkers.getOrNull(idx + 1)?.timeSec ?: maxTime
+                    val pourRampEndSec = minOf(marker.timeSec + 12.0, nextTime).coerceAtMost(maxTime)
+                    val rampEndX = ((pourRampEndSec / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                    val holdEndX = ((nextTime / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                    val targetY = h - ((targetG / maxWeight).toFloat().coerceIn(0f, 1f)) * h
+
+                    plannedPath.lineTo(startX, prevY)
+                    plannedPath.lineTo(rampEndX, targetY)
+                    plannedPath.lineTo(holdEndX, targetY)
+                    drawCircle(
+                        color = plannedColor,
+                        radius = 3.dp.toPx(),
+                        center = Offset(rampEndX, targetY)
+                    )
+                    prevY = targetY
+                }
+                drawPath(
+                    path = plannedPath,
+                    color = plannedColor,
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
+                    )
+                )
             }
         }
 

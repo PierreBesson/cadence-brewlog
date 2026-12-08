@@ -194,6 +194,7 @@ data class MeticulousLiveState(
     val weightGrams: Double = 0.0,
     val temperatureC: Double = 0.0,
     val elapsedSeconds: Double = 0.0,
+    val liveSamples: List<ShotTelemetryPoint> = emptyList(),
     val errorMessage: String? = null
 )
 

@@ -1,6 +1,7 @@
 package com.brewledger.app.meticulous
 
 import com.brewledger.app.data.BrewMath
+import com.brewledger.app.data.PourStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -113,5 +114,27 @@ class FilterScaleRecorderTest {
         assertEquals(185.0, parsed.timeSeconds, 0.1)
         assertEquals(2, parsed.pourCount)
         assertTrue(MeticulousShotMapper.isFilterTelemetry(parsed.telemetry))
+    }
+
+    @Test
+    fun drawdownCompletionAutoStopsAfterSustainedZeroFlowNearTarget() {
+        val recorder = FilterScaleRecorder()
+        val schedule = BrewMath.buildJoachimPourSchedule(250.0, 3)
+        // Pour up to 249.5g by 110s with active flow
+        assertNull(recorder.onScaleReading(10.0, 50.0, 5.0, 250.0, schedule))
+        assertNull(recorder.onScaleReading(55.0, 150.0, 5.5, 250.0, schedule))
+        assertNull(recorder.onScaleReading(110.0, 249.5, 3.0, 250.0, schedule))
+
+        // Settled flow (< 0.2 g/s) for 3.5s should NOT stop yet
+        assertNull(recorder.onScaleReading(140.0, 249.8, 0.1, 250.0, schedule))
+        assertNull(recorder.onScaleReading(142.0, 249.8, 0.05, 250.0, schedule))
+        assertNull(recorder.onScaleReading(143.5, 249.8, 0.02, 250.0, schedule))
+
+        // At 144.2s (>= 4.0s settled), drawdown auto-stop should fire
+        val result = recorder.onScaleReading(144.2, 249.8, 0.01, 250.0, schedule)
+        assertNotNull(result)
+        assertEquals(FilterScaleRecorder.AutoStopReason.DRAWDOWN_COMPLETE, result!!.reason)
+        assertEquals(249.8, result.finalWaterGrams, 0.1)
+        assertEquals(144.2, result.finalTimeSeconds, 0.1)
     }
 }

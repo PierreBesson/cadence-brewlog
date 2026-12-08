@@ -316,6 +316,39 @@ fun BrewTrackerScreen(
         }
     }
 
+    // Meticulous pre-heat / boiler-ready chime + haptic pulse on heating -> Ready transition
+    val metStateLower = meticulousLiveState.machineState.lowercase(Locale.ROOT)
+    val metStageLower = meticulousLiveState.stageName.lowercase(Locale.ROOT)
+    val metConnectedNotExtracting = meticulousConfig.isEnabled &&
+        meticulousLiveState.status == MeticulousConnectionStatus.CONNECTED
+    val metTargetTempC = meticulousLiveState.targetTempC ?: state.temperatureCelsius
+    val metTempDeltaC = (metTargetTempC - meticulousLiveState.temperatureC).coerceAtLeast(0.0)
+    val metHeatingNow = metConnectedNotExtracting && (
+        metStateLower.contains("heat") ||
+            metStateLower.contains("warm") ||
+            metStageLower.contains("heat") ||
+            metStageLower.contains("preheat") ||
+            (meticulousShotPrepActive && metTempDeltaC > 0.8)
+        )
+    val metReadyNow = metConnectedNotExtracting && (
+        metStateLower.contains("click") ||
+            metStateLower.contains("ready") ||
+            metStageLower.contains("click") ||
+            metStageLower.contains("ready") ||
+            (meticulousShotPrepActive && meticulousLiveState.temperatureC > 40.0 && metTempDeltaC <= 0.8)
+        )
+    var wasMeticulousHeating by remember { mutableStateOf(false) }
+    LaunchedEffect(metHeatingNow, metReadyNow) {
+        when {
+            metHeatingNow && !metReadyNow -> wasMeticulousHeating = true
+            metReadyNow && wasMeticulousHeating -> {
+                wasMeticulousHeating = false
+                alertEngine.playMachineReadyChime(alertSettings)
+            }
+            !metHeatingNow && !metReadyNow -> wasMeticulousHeating = false
+        }
+    }
+
     // Screen Wake Lock: keep screen awake while timer is actively running, release on stop/reset/dispose
     DisposableEffect(state.isTimerRunning) {
         val window = (context as? Activity)?.window
@@ -877,9 +910,13 @@ private fun BrewExtractionStepContent(
                 filterAutoStartArmed = if (isFilter) filterAutoStartArmed else false,
                 isLoading = isLoadingMeticulous,
                 selectedProfile = selectedProfile,
+                shotProfiles = shotProfiles,
+                resolvedPourSchedule = resolvedPourSchedule,
+                elapsedTimerSeconds = state.timeSeconds,
                 targetTempC = state.temperatureCelsius,
                 shotPrepActive = meticulousShotPrepActive,
                 isAtTargetWeight = isAtTargetWeight,
+                onSelectProfile = onSelectShotProfile,
                 onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
                 onOpenImport = onOpenMeticulousImport,
                 onTareScale = onTareMeticulousScale,
@@ -3277,9 +3314,13 @@ private fun MeticulousLiveStrip(
     filterAutoStartArmed: Boolean,
     isLoading: Boolean,
     selectedProfile: ShotProfileEntity?,
+    shotProfiles: List<ShotProfileEntity> = emptyList(),
+    resolvedPourSchedule: List<PourStep> = emptyList(),
+    elapsedTimerSeconds: Double = 0.0,
     targetTempC: Double,
     shotPrepActive: Boolean,
     isAtTargetWeight: Boolean = false,
+    onSelectProfile: (ShotProfileEntity) -> Unit = {},
     onPullLast: () -> Unit,
     onOpenImport: () -> Unit,
     onTareScale: () -> Unit,
@@ -3591,36 +3632,34 @@ private fun MeticulousLiveStrip(
                 }
             }
 
-            // Live shot heating / ready / extracting bar with Push-to-Brew button
+            // Live shot heating / ready / extracting bar with Push-to-Brew button & live extraction sparkline
             AnimatedVisibility(visible = showLiveShotLine) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                     )
+                    if (isExtracting && liveState.liveSamples.size >= 2) {
+                        MeticulousLiveSparkline(samples = liveState.liveSamples)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            val tempLine = if (liveState.temperatureC > 1.0) {
-                                String.format(
-                                    Locale.US,
-                                    "%.1f°C → %.0f°C",
-                                    liveState.temperatureC,
-                                    effectiveTargetTemp
-                                )
-                            } else {
-                                String.format(Locale.US, "%.0f°C", effectiveTargetTemp)
-                            }
                             val statusText = when {
                                 isExtracting -> liveState.stageName.ifBlank { strings.meticulousBrewAction }
                                 isReadyToBrew -> strings.meticulousReadyCheck
                                 estimatedHeatSec > 0 -> "${strings.meticulousHeatingPrefix} ~${estimatedHeatSec}s"
                                 else -> "${strings.meticulousHeatingPrefix}…"
                             }
+                            val headline = if (liveState.temperatureC > 1.0) {
+                                String.format(Locale.US, "%.1f°C · %s", liveState.temperatureC, statusText)
+                            } else {
+                                statusText
+                            }
                             Text(
-                                text = "$tempLine · $statusText",
+                                text = headline,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
@@ -3700,6 +3739,208 @@ private fun MeticulousLiveStrip(
                     }
                 }
             }
+
+            // Espresso Two-Way Profile Sync: warn when machine's loaded profile differs from selected Cadence profile
+            val machineProfileName = liveState.activeProfileName.trim()
+            val showProfileMismatch = !isFilterMode && isConnected && !isExtracting && !showLiveShotLine &&
+                machineProfileName.isNotBlank() &&
+                selectedProfile != null &&
+                !machineProfileName.equals(selectedProfile.name.trim(), ignoreCase = true)
+            AnimatedVisibility(visible = showProfileMismatch) {
+                val matchingLocalProfile = remember(shotProfiles, machineProfileName) {
+                    shotProfiles.firstOrNull { it.name.trim().equals(machineProfileName, ignoreCase = true) }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Machine: $machineProfileName",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ExtractionUnderColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (matchingLocalProfile != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = ExtractionUnderColor.copy(alpha = 0.16f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSelectProfile(matchingLocalProfile) }
+                            ) {
+                                Text(
+                                    text = "Use",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ExtractionUnderColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else if (startableMeticulousProfile != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onPrepareShot(startableMeticulousProfile) }
+                            ) {
+                                Text(
+                                    text = "Load",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Filter Live Pour-Target Progress Bar & Rate Guide
+            val showFilterPourGuide = isFilterMode && isConnected && isTimerRunning && resolvedPourSchedule.isNotEmpty()
+            AnimatedVisibility(visible = showFilterPourGuide) {
+                MeticulousFilterPourGuide(
+                    weightGrams = liveState.weightGrams,
+                    flowGps = liveState.flowMlPerSec,
+                    elapsedSeconds = elapsedTimerSeconds,
+                    schedule = resolvedPourSchedule
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun MeticulousLiveSparkline(
+    samples: List<com.brewledger.app.meticulous.ShotTelemetryPoint>
+) {
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    val pressureColor = Color(0xFFD95F38)
+    val flowColor = Color(0xFF2A9D8F)
+    val weightColor = Color(0xFFE9A825)
+    val maxTime = (samples.lastOrNull()?.t ?: 1.0).coerceAtLeast(5.0)
+    val maxPressure = (samples.maxOfOrNull { it.p } ?: 10.0).coerceAtLeast(10.0)
+    val maxFlow = (samples.maxOfOrNull { it.f } ?: 4.0).coerceAtLeast(4.0)
+    val maxWeight = (samples.maxOfOrNull { it.w } ?: 40.0).coerceAtLeast(25.0)
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f || samples.size < 2) return@Canvas
+
+        for (i in 1..2) {
+            val y = h * (i / 3f)
+            drawLine(
+                color = gridColor,
+                start = androidx.compose.ui.geometry.Offset(0f, y),
+                end = androidx.compose.ui.geometry.Offset(w, y),
+                strokeWidth = 0.8.dp.toPx()
+            )
+        }
+
+        fun drawLiveCurve(color: Color, strokeDp: Float, valueOf: (com.brewledger.app.meticulous.ShotTelemetryPoint) -> Double, maxVal: Double) {
+            val path = androidx.compose.ui.graphics.Path()
+            samples.forEachIndexed { idx, pt ->
+                val x = ((pt.t / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                val y = h - ((valueOf(pt) / maxVal).toFloat().coerceIn(0f, 1f)) * h
+                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(
+                path = path,
+                color = color,
+                style = Stroke(
+                    width = strokeDp.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                )
+            )
+        }
+
+        drawLiveCurve(weightColor, 1.8f, { it.w }, maxWeight)
+        drawLiveCurve(flowColor, 1.8f, { it.f }, maxFlow)
+        drawLiveCurve(pressureColor, 2.2f, { it.p }, maxPressure)
+    }
+}
+
+@Composable
+private fun MeticulousFilterPourGuide(
+    weightGrams: Double,
+    flowGps: Double,
+    elapsedSeconds: Double,
+    schedule: List<PourStep>
+) {
+    val activeIdx = schedule.indexOfLast { elapsedSeconds >= it.startSeconds }.coerceAtLeast(0)
+    val currentStep = schedule.getOrNull(activeIdx) ?: return
+    val prevTarget = if (activeIdx > 0) schedule[activeIdx - 1].targetGrams.toDouble() else 0.0
+    val stepTarget = currentStep.targetGrams.toDouble().coerceAtLeast(1.0)
+    val stepSpan = (stepTarget - prevTarget).coerceAtLeast(1.0)
+    val stepProgress = ((weightGrams - prevTarget) / stepSpan).toFloat().coerceIn(0f, 1f)
+    val stepReached = weightGrams >= stepTarget - 1.0
+
+    val stepName = if (currentStep.number == 1) {
+        "Bloom"
+    } else {
+        "Pour ${currentStep.number}/${schedule.size}"
+    }
+    val (rateLabel, rateColor) = when {
+        flowGps < 0.4 -> "Drawdown" to MaterialTheme.colorScheme.onSurfaceVariant
+        flowGps in 3.5..8.0 -> String.format(Locale.US, "%.1f g/s · Steady", flowGps) to DialedInGreen
+        flowGps > 8.0 -> String.format(Locale.US, "%.1f g/s · Fast", flowGps) to ExtractionUnderColor
+        else -> String.format(Locale.US, "%.1f g/s · Slow", flowGps) to ExtractionUnderColor
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = String.format(Locale.US, "%s · %.0f / %dg", stepName, weightGrams.coerceAtLeast(0.0), currentStep.targetGrams),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = if (stepReached) DialedInGreen else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = rateColor.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = rateLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = rateColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { stepProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = if (stepReached) DialedInGreen else MaterialTheme.colorScheme.secondary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
     }
 }

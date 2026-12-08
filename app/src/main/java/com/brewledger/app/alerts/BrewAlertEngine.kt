@@ -305,6 +305,16 @@ class BrewAlertEngine(context: Context) {
         playStageChime()
     }
 
+    /** Subtle ascending chime + double haptic pulse when Meticulous finishes pre-heating and is ready to brew. */
+    fun playMachineReadyChime(settings: AlertSettings) {
+        if (settings.soundEnabled) {
+            playStageChime()
+        }
+        if (settings.hapticEnabled) {
+            vibrateStageStart()
+        }
+    }
+
     private fun playCountdownTick() {
         audioExecutor.execute {
             val pcm = synthesizeTone(freqHz = 720.0, durationMs = 55, volume = 0.55, decayRate = 32.0)

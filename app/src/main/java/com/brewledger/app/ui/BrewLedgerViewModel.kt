@@ -364,7 +364,12 @@ class BrewLedgerViewModel(
                                     loadedFromLabel = "Meticulous Scale • ${BrewMath.formatGrams(autoStop.finalWaterGrams)}"
                                 )
                             }
-                            _snackbarMessage.value = "Pour-over auto-stopped (${BrewMath.formatGrams(autoStop.finalWaterGrams)} in ${BrewMath.formatMinSec(autoStop.finalTimeSeconds)})"
+                            val stopPrefix = if (autoStop.reason == FilterScaleRecorder.AutoStopReason.DRAWDOWN_COMPLETE) {
+                                "Drawdown complete"
+                            } else {
+                                "Pour-over auto-stopped"
+                            }
+                            _snackbarMessage.value = "$stopPrefix (${BrewMath.formatGrams(autoStop.finalWaterGrams)} in ${BrewMath.formatMinSec(autoStop.finalTimeSeconds)})"
                         }
                     }
                 }
@@ -2075,9 +2080,26 @@ class BrewLedgerViewModel(
 
     fun toggleFilterAutoStartArmed() {
         val next = !_filterAutoStartArmed.value
-        _filterAutoStartArmed.value = next
-        if (next) {
-            filterScaleRecorder.reset()
+        if (!next) {
+            _filterAutoStartArmed.value = false
+            return
+        }
+        filterScaleRecorder.reset()
+        val cfg = meticulousConfig.value
+        val live = meticulousLiveState.value
+        val needsTare = cfg.isEnabled &&
+            cfg.baseUrl.isNotBlank() &&
+            live.status == MeticulousConnectionStatus.CONNECTED &&
+            kotlin.math.abs(live.weightGrams) > 0.3
+        if (needsTare) {
+            viewModelScope.launch {
+                meticulousApiClient.tareScale(cfg.baseUrl)
+                delay(350L)
+                filterScaleRecorder.reset()
+                _filterAutoStartArmed.value = true
+            }
+        } else {
+            _filterAutoStartArmed.value = true
         }
     }
 

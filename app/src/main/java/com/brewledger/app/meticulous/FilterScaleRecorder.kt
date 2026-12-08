@@ -17,10 +17,16 @@ import kotlin.math.roundToInt
  *   never falsely stops the brew and lifting the server never records `0g`.
  */
 class FilterScaleRecorder {
+    enum class AutoStopReason {
+        SERVER_REMOVED,
+        DRAWDOWN_COMPLETE
+    }
+
     data class AutoStopResult(
         val finalWaterGrams: Double,
         val finalTimeSeconds: Double,
-        val telemetry: ShotTelemetryEntity
+        val telemetry: ShotTelemetryEntity,
+        val reason: AutoStopReason = AutoStopReason.SERVER_REMOVED
     )
 
     private val rawSamples = mutableListOf<ShotTelemetryPoint>()
@@ -33,6 +39,9 @@ class FilterScaleRecorder {
     private var preDropTimeSec: Double = 0.0
     private var dropStartedAtSec: Double? = null
 
+    // Drawdown completion tracking (weight near target yield & flow < 0.2 g/s for 4s)
+    private var drawdownSettledStartSec: Double? = null
+
     fun reset() {
         rawSamples.clear()
         lastSampleTimeSec = -1.0
@@ -41,6 +50,7 @@ class FilterScaleRecorder {
         preDropWeightG = 0.0
         preDropTimeSec = 0.0
         dropStartedAtSec = null
+        drawdownSettledStartSec = null
     }
 
     fun sampleCount(): Int = rawSamples.size
@@ -127,6 +137,34 @@ class FilterScaleRecorder {
         )
         lastSampleTimeSec = safeElapsed
         lastSampleWeightG = safeWeight
+
+        // Check for drawdown completion: total water within tolerance of target & flow settled < 0.2 g/s for 4s
+        val nearTargetWater = targetWaterGrams >= MIN_TARGET_FOR_DRAWDOWN_G &&
+            safeWeight >= (targetWaterGrams - DRAWDOWN_WEIGHT_TOLERANCE_G)
+        if (safeElapsed >= MIN_ELAPSED_FOR_DRAWDOWN_SEC && nearTargetWater && computedFlow < DRAWDOWN_MAX_FLOW_GPS) {
+            val settledStart = drawdownSettledStartSec
+            if (settledStart == null) {
+                drawdownSettledStartSec = safeElapsed
+            } else if (safeElapsed - settledStart >= DRAWDOWN_SUSTAIN_SEC) {
+                val finalWater = round1(max(safeWeight, peakWeightG))
+                val finalTime = round1(safeElapsed)
+                val telemetry = MeticulousShotMapper.buildFilterTelemetry(
+                    rawPoints = rawSamples.toList(),
+                    pourSteps = schedule,
+                    profileName = profileName,
+                    targetWaterGrams = targetWaterGrams
+                )
+                return AutoStopResult(
+                    finalWaterGrams = finalWater,
+                    finalTimeSeconds = finalTime,
+                    telemetry = telemetry,
+                    reason = AutoStopReason.DRAWDOWN_COMPLETE
+                )
+            }
+        } else {
+            drawdownSettledStartSec = null
+        }
+
         return null
     }
 
@@ -168,6 +206,11 @@ class FilterScaleRecorder {
         const val MIN_WATER_FOR_AUTO_STOP_G = 25.0
         const val REMOVAL_DROP_THRESHOLD_G = 15.0
         const val REMOVAL_SUSTAIN_SEC = 1.5
+        const val MIN_TARGET_FOR_DRAWDOWN_G = 50.0
+        const val MIN_ELAPSED_FOR_DRAWDOWN_SEC = 60.0
+        const val DRAWDOWN_WEIGHT_TOLERANCE_G = 2.5
+        const val DRAWDOWN_MAX_FLOW_GPS = 0.2
+        const val DRAWDOWN_SUSTAIN_SEC = 4.0
         const val SAMPLE_INTERVAL_SEC = 0.2
         const val MIN_DOSE_WEIGH_G = 0.5
         const val MAX_DOSE_WEIGH_G = 50.0
