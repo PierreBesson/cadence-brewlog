@@ -11,12 +11,14 @@ import com.brewledger.app.data.BrewMode
 import com.brewledger.app.data.BrewModeStore
 import com.brewledger.app.data.BrewRepository
 import com.brewledger.app.data.CoffeeBeanEntity
+import com.brewledger.app.data.DialInGuideData
 import com.brewledger.app.data.DrinkType
 import com.brewledger.app.data.EquipmentProfileEntity
 import com.brewledger.app.data.ExtractionLevel
 import com.brewledger.app.data.FilterDripper
 import com.brewledger.app.data.FilterPaper
 import com.brewledger.app.data.MilkType
+import com.brewledger.app.data.NextDialInTip
 import com.brewledger.app.data.PourStep
 import com.brewledger.app.data.PressureProfile
 import com.brewledger.app.data.ShotProfileEntity
@@ -34,6 +36,7 @@ import com.brewledger.app.meticulous.MeticulousLiveMonitor
 import com.brewledger.app.meticulous.MeticulousLiveState
 import com.brewledger.app.meticulous.MeticulousNsdDiscovery
 import com.brewledger.app.meticulous.MeticulousPourOverEntry
+import com.brewledger.app.meticulous.MeticulousProfilePatcher
 import com.brewledger.app.meticulous.MeticulousShotMapper
 import com.brewledger.app.meticulous.ParsedMeticulousShot
 import com.brewledger.app.meticulous.ParsedPourOverSession
@@ -302,6 +305,7 @@ class BrewLedgerViewModel(
     private var discoveryJob: Job? = null
     private val filterScaleRecorder = FilterScaleRecorder()
     private var currentPourSchedule: List<PourStep> = BrewMath.buildJoachimPourSchedule(200.0, 5)
+    private var pendingPatchedMeticulousProfileJson: String? = null
 
     init {
         viewModelScope.launch {
@@ -586,6 +590,7 @@ class BrewLedgerViewModel(
     }
 
     fun selectShotProfile(profile: ShotProfileEntity) {
+        pendingPatchedMeticulousProfileJson = null
         _activeBrew.update { state ->
             state.copy(
                 shotStyle = ShotStyle.fromNameOrDefault(profile.profileKey),
@@ -1050,11 +1055,13 @@ class BrewLedgerViewModel(
         )
 
         viewModelScope.launch {
+            pendingPatchedMeticulousProfileJson = null
             if (state.pendingShotTelemetry != null) {
                 repository.logBrewWithTelemetry(entry, state.pendingShotTelemetry)
             } else {
                 repository.logBrew(entry)
             }
+            pushMeticulousRatingIfApplicable(entry, showFeedback = false)
             // Auto-decrement remaining bag weight on Shelf beans (skip when drinking at a Coffee Shop)
             if (selectedBean != null &&
                 selectedBean.isOnShelf &&
@@ -1231,19 +1238,24 @@ class BrewLedgerViewModel(
 
     fun toggleBrewFavorite(entry: BrewEntryEntity) {
         viewModelScope.launch {
-            repository.toggleFavorite(entry.id, !entry.isFavorite)
+            val nextFav = !entry.isFavorite
+            repository.toggleFavorite(entry.id, nextFav)
+            pushMeticulousRatingIfApplicable(entry.copy(isFavorite = nextFav), showFeedback = false)
         }
     }
 
     fun toggleBrewDialedIn(entry: BrewEntryEntity) {
         viewModelScope.launch {
-            repository.toggleDialedIn(entry.id, !entry.isDialedIn)
+            val nextDialed = !entry.isDialedIn
+            repository.toggleDialedIn(entry.id, nextDialed)
+            pushMeticulousRatingIfApplicable(entry.copy(isDialedIn = nextDialed), showFeedback = false)
         }
     }
 
     fun updateBrewEntry(entry: BrewEntryEntity) {
         viewModelScope.launch {
             repository.updateBrew(entry)
+            pushMeticulousRatingIfApplicable(entry, showFeedback = false)
             _snackbarMessage.value = "BrewLog entry updated"
         }
     }
@@ -2006,17 +2018,22 @@ class BrewLedgerViewModel(
     fun prepareMeticulousShot(profile: ShotProfileEntity) {
         val baseUrl = meticulousConfig.value.baseUrl
         val profileId = profile.meticulousProfileId?.takeIf { it.isNotBlank() }
+        val patchedJson = pendingPatchedMeticulousProfileJson
         if (baseUrl.isBlank()) {
             _snackbarMessage.value = "Set your Meticulous machine address in Beans & Gear first"
             return
         }
-        if (profileId == null) {
+        if (profileId == null && patchedJson == null) {
             _snackbarMessage.value = "Select a Meticulous-synced profile (M) to start a shot"
             return
         }
         viewModelScope.launch {
             _isLoadingMeticulous.value = true
-            val loadRes = meticulousApiClient.loadProfileById(baseUrl, profileId)
+            val loadRes = if (patchedJson != null) {
+                meticulousApiClient.loadProfileFromJson(baseUrl, patchedJson)
+            } else {
+                meticulousApiClient.loadProfileById(baseUrl, profileId!!)
+            }
             if (loadRes.isFailure) {
                 _isLoadingMeticulous.value = false
                 _snackbarMessage.value = loadRes.exceptionOrNull()?.message ?: "Failed to load profile on Meticulous"
@@ -2029,7 +2046,133 @@ class BrewLedgerViewModel(
             }
             _isLoadingMeticulous.value = false
             _meticulousShotPrepActive.value = true
-            _snackbarMessage.value = "Heating ${profile.name} on Meticulous…"
+            val suffix = if (patchedJson != null) " (dial-in adjusted)" else ""
+            _snackbarMessage.value = "Heating ${profile.name}$suffix on Meticulous…"
+        }
+    }
+
+    /**
+     * Applies a saved dial-in prescription to the active Cadence brew AND, when Meticulous is
+     * connected in Espresso mode, patches the active Meticulous profile JSON (`temperature`,
+     * `final_weight`, pre-infusion `time` exit trigger) and loads it onto the machine via
+     * `POST /api/v1/profile/load` without overwriting the user's saved profile library.
+     */
+    fun applyDialInPrescriptionToMeticulous(
+        tip: NextDialInTip,
+        selectedProfile: ShotProfileEntity?,
+        localAppliedMessage: String
+    ) {
+        tip.suggestedGrind?.let { updateGrindSize(it) }
+        tip.suggestedTempC?.let { updateTemperature(it) }
+        tip.suggestedBloomSec?.let { updatePreInfusionSeconds(it) }
+        tip.suggestedYieldGrams?.let { updateYield(it) }
+
+        val cfg = meticulousConfig.value
+        val active = _activeBrew.value
+        val canPushToMachine = cfg.isEnabled &&
+            cfg.baseUrl.isNotBlank() &&
+            active.brewMode == BrewMode.ESPRESSO &&
+            MeticulousProfilePatcher.hasMachineAdjustableParams(tip)
+
+        if (!canPushToMachine) {
+            _snackbarMessage.value = localAppliedMessage
+            return
+        }
+
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val baseJson = selectedProfile?.meticulousProfileJson?.takeIf { it.isNotBlank() }
+                ?: meticulousApiClient.getLastProfile(cfg.baseUrl).getOrNull()?.let { prof ->
+                    runCatching {
+                        MeticulousShotMapper.json.encodeToString(
+                            com.brewledger.app.meticulous.MeticulousProfile.serializer(),
+                            prof
+                        )
+                    }.getOrNull()
+                }
+
+            if (baseJson.isNullOrBlank()) {
+                _isLoadingMeticulous.value = false
+                _snackbarMessage.value = localAppliedMessage
+                return@launch
+            }
+
+            val patched = MeticulousProfilePatcher.patchProfileJson(
+                rawProfileJson = baseJson,
+                temperatureC = tip.suggestedTempC,
+                finalWeightG = tip.suggestedYieldGrams,
+                preInfusionSec = tip.suggestedBloomSec
+            ).getOrNull()
+
+            if (patched == null) {
+                _isLoadingMeticulous.value = false
+                _snackbarMessage.value = localAppliedMessage
+                return@launch
+            }
+
+            val pushRes = meticulousApiClient.loadProfileFromJson(cfg.baseUrl, patched.patchedJson)
+            _isLoadingMeticulous.value = false
+            if (pushRes.isSuccess) {
+                pendingPatchedMeticulousProfileJson = patched.patchedJson
+                val deltaText = patched.appliedChanges.joinToString(" · ")
+                _snackbarMessage.value = if (deltaText.isNotBlank()) {
+                    "Applied & loaded on Meticulous ($deltaText)"
+                } else {
+                    "Applied & loaded on Meticulous"
+                }
+            } else {
+                _snackbarMessage.value = "$localAppliedMessage (Meticulous offline)"
+            }
+        }
+    }
+
+    /**
+     * Explicitly pushes a `"like"`, `"dislike"`, or `null` rating to the Meticulous shot history.
+     */
+    fun rateMeticulousShot(entry: BrewEntryEntity, rating: String?) {
+        viewModelScope.launch {
+            pushMeticulousRatingIfApplicable(entry, explicitRating = rating, showFeedback = true)
+        }
+    }
+
+    private suspend fun pushMeticulousRatingIfApplicable(
+        entry: BrewEntryEntity,
+        explicitRating: String? = null,
+        showFeedback: Boolean = false
+    ) {
+        val cfg = meticulousConfig.value
+        val shotId = entry.meticulousShotId?.takeIf { it.isNotBlank() && !it.startsWith("pourover:") }
+        if (!cfg.isEnabled || cfg.baseUrl.isBlank() || shotId == null) return
+
+        val rating = if (explicitRating != null || showFeedback) {
+            explicitRating
+        } else {
+            val avg = DialInGuideData.averageSensoryScore(
+                sweetness = entry.sweetness,
+                clarity = entry.clarity,
+                acidity = entry.acidity,
+                body = entry.body
+            )
+            MeticulousShotMapper.computeMeticulousRating(
+                isDialedIn = entry.isDialedIn,
+                isFavorite = entry.isFavorite,
+                extractionLevel = ExtractionLevel.fromNameOrDefault(entry.extractionLevel),
+                avgSensoryScore = avg
+            )
+        }
+
+        if (rating == null && !showFeedback) return
+        val res = meticulousApiClient.rateShot(cfg.baseUrl, shotId, rating)
+        if (showFeedback) {
+            _snackbarMessage.value = if (res.isSuccess) {
+                when (rating) {
+                    "like" -> "Synced 👍 rating to Meticulous"
+                    "dislike" -> "Synced 👎 rating to Meticulous"
+                    else -> "Cleared rating on Meticulous"
+                }
+            } else {
+                res.exceptionOrNull()?.message ?: "Failed to sync rating to Meticulous"
+            }
         }
     }
 

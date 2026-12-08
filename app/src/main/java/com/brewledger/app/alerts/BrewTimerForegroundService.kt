@@ -46,11 +46,19 @@ class BrewTimerForegroundService : Service() {
     @Volatile
     private var currentPhase: TimerPhase = TimerPhase.EXTRACTING
 
+    @Volatile
+    private var isTimerActive: Boolean = false
+
+    @Volatile
+    private var isPreheatActive: Boolean = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                isTimerActive = true
+                isPreheatActive = false
                 val mode = BrewMode.fromNameOrDefault(intent.getStringExtra(EXTRA_MODE).orEmpty())
                 val startRealtimeMs = intent.getLongExtra(EXTRA_START_REALTIME_MS, SystemClock.elapsedRealtime())
                 val yieldGrams = intent.getDoubleExtra(EXTRA_YIELD_GRAMS, 200.0)
@@ -63,6 +71,11 @@ class BrewTimerForegroundService : Service() {
                     ?: if (mode == BrewMode.FILTER) TimerPhase.EXTRACTING else TimerPhase.PRE_INFUSION
 
                 ensureChannels()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                runCatching {
+                    nm.cancel(NOTIF_ID_PREHEAT)
+                    nm.cancel(NOTIF_ID_PREHEAT_READY)
+                }
                 val app = application as BrewLedgerApplication
                 val language = app.languagePreferences.load()
                 val customSchedule = app.pourSchedulePreferences.loadCustomSchedule()
@@ -75,15 +88,7 @@ class BrewTimerForegroundService : Service() {
                     schedule = schedule,
                     language = language
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    startForeground(
-                        NOTIF_ID_ONGOING,
-                        initialNotification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                    )
-                } else {
-                    startForeground(NOTIF_ID_ONGOING, initialNotification)
-                }
+                startForegroundCompat(NOTIF_ID_ONGOING, initialNotification)
 
                 startTickLoop(
                     mode = mode,
@@ -102,11 +107,102 @@ class BrewTimerForegroundService : Service() {
                 }
             }
 
+            ACTION_START_PREHEAT, ACTION_UPDATE_PREHEAT -> {
+                val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
+                val currentTempC = intent.getDoubleExtra(EXTRA_CURRENT_TEMP_C, 0.0)
+                val targetTempC = intent.getDoubleExtra(EXTRA_TARGET_TEMP_C, 93.0)
+                val isReady = intent.getBooleanExtra(EXTRA_PREHEAT_READY, false)
+                ensureChannels()
+                val app = application as BrewLedgerApplication
+                val language = app.languagePreferences.load()
+                val notif = buildPreheatNotification(
+                    profileName = profileName,
+                    currentTempC = currentTempC,
+                    targetTempC = targetTempC,
+                    isReady = isReady,
+                    language = language
+                )
+                isPreheatActive = true
+                if (!isTimerActive) {
+                    if (intent.action == ACTION_START_PREHEAT) {
+                        startForegroundCompat(NOTIF_ID_PREHEAT, notif)
+                    } else {
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        runCatching { nm.notify(NOTIF_ID_PREHEAT, notif) }
+                    }
+                } else {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    runCatching { nm.notify(NOTIF_ID_PREHEAT, notif) }
+                }
+            }
+
+            ACTION_PREHEAT_READY -> {
+                val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
+                val currentTempC = intent.getDoubleExtra(EXTRA_CURRENT_TEMP_C, 93.0)
+                val targetTempC = intent.getDoubleExtra(EXTRA_TARGET_TEMP_C, 93.0)
+                ensureChannels()
+                val app = application as BrewLedgerApplication
+                val language = app.languagePreferences.load()
+                val settings = app.alertPreferences.load()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+                app.alertEngine.dispatch(
+                    event = BrewAlertEvent.MeticulousPreheatReady(profileName),
+                    settings = settings,
+                    language = language
+                )
+
+                val ongoingReady = buildPreheatNotification(
+                    profileName = profileName,
+                    currentTempC = currentTempC,
+                    targetTempC = targetTempC,
+                    isReady = true,
+                    language = language
+                )
+                isPreheatActive = true
+                if (!isTimerActive) {
+                    startForegroundCompat(NOTIF_ID_PREHEAT, ongoingReady)
+                } else {
+                    runCatching { nm.notify(NOTIF_ID_PREHEAT, ongoingReady) }
+                }
+                postPreheatReadyNotification(
+                    notificationManager = nm,
+                    profileName = profileName,
+                    currentTempC = currentTempC,
+                    language = language
+                )
+            }
+
+            ACTION_STOP_PREHEAT -> {
+                isPreheatActive = false
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                runCatching {
+                    nm.cancel(NOTIF_ID_PREHEAT)
+                    nm.cancel(NOTIF_ID_PREHEAT_READY)
+                }
+                if (!isTimerActive) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+
             ACTION_STOP -> {
                 stopTickingAndSelf()
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun startForegroundCompat(notificationId: Int, notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(notificationId, notification)
+        }
     }
 
     private fun startTickLoop(
@@ -178,12 +274,18 @@ class BrewTimerForegroundService : Service() {
     }
 
     private fun stopTickingAndSelf() {
+        isTimerActive = false
         tickJob?.cancel()
         tickJob = null
         tracker.reset()
         (application as? BrewLedgerApplication)?.alertEngine?.stopSpeaking()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (!isPreheatActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            runCatching { nm.cancel(NOTIF_ID_ONGOING) }
+        }
     }
 
     override fun onDestroy() {
@@ -352,12 +454,171 @@ class BrewTimerForegroundService : Service() {
         runCatching { notificationManager.notify(NOTIF_ID_COMPLETE, notification) }
     }
 
+    private fun buildPreheatNotification(
+        profileName: String,
+        currentTempC: Double,
+        targetTempC: Double,
+        isReady: Boolean,
+        language: AppLanguage
+    ): Notification {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            REQ_PREHEAT_OPEN,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val dismissIntent = Intent(this, BrewTimerForegroundService::class.java).apply {
+            action = ACTION_STOP_PREHEAT
+        }
+        val dismissPending = PendingIntent.getService(
+            this,
+            REQ_PREHEAT_DISMISS,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val safeTarget = targetTempC.coerceIn(70.0, 100.0)
+        val progressPct = if (isReady) {
+            100
+        } else if (currentTempC <= 20.0) {
+            0
+        } else {
+            (((currentTempC - 20.0) / (safeTarget - 20.0).coerceAtLeast(1.0)) * 100.0)
+                .toInt()
+                .coerceIn(0, 99)
+        }
+
+        val title = when (language) {
+            AppLanguage.FRENCH -> if (isReady) {
+                "Meticulous • Prêt ✓"
+            } else {
+                buildString {
+                    append("Meticulous • Chauffe")
+                    if (profileName.isNotBlank()) append(" • $profileName")
+                }
+            }
+            AppLanguage.CHINESE -> if (isReady) {
+                "Meticulous • 已就绪 ✓"
+            } else {
+                buildString {
+                    append("Meticulous • 预热中")
+                    if (profileName.isNotBlank()) append(" • $profileName")
+                }
+            }
+            AppLanguage.ENGLISH -> if (isReady) {
+                "Meticulous • Ready ✓"
+            } else {
+                buildString {
+                    append("Meticulous • Heating")
+                    if (profileName.isNotBlank()) append(" • $profileName")
+                }
+            }
+        }
+
+        val tempProgressText = if (currentTempC > 1.0) {
+            "${BrewMath.formatTemp(currentTempC)} → ${BrewMath.formatTemp(safeTarget)}"
+        } else {
+            BrewMath.formatTemp(safeTarget)
+        }
+
+        val body = if (isReady) {
+            when (language) {
+                AppLanguage.FRENCH -> buildString {
+                    if (profileName.isNotBlank()) append("$profileName • ")
+                    append("${BrewMath.formatTemp(currentTempC.takeIf { it > 1.0 } ?: safeTarget)} • Prêt à extraire")
+                }
+                AppLanguage.CHINESE -> buildString {
+                    if (profileName.isNotBlank()) append("$profileName • ")
+                    append("${BrewMath.formatTemp(currentTempC.takeIf { it > 1.0 } ?: safeTarget)} • 准备就绪")
+                }
+                AppLanguage.ENGLISH -> buildString {
+                    if (profileName.isNotBlank()) append("$profileName • ")
+                    append("${BrewMath.formatTemp(currentTempC.takeIf { it > 1.0 } ?: safeTarget)} • Ready to brew")
+                }
+            }
+        } else {
+            "$tempProgressText ($progressPct%)"
+        }
+
+        val dismissLabel = when (language) {
+            AppLanguage.FRENCH -> "Masquer"
+            AppLanguage.CHINESE -> "关闭"
+            AppLanguage.ENGLISH -> "Dismiss"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ONGOING)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, progressPct, !isReady && currentTempC <= 1.0)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(openPending)
+            .addAction(0, dismissLabel, dismissPending)
+            .build()
+    }
+
+    private fun postPreheatReadyNotification(
+        notificationManager: NotificationManager,
+        profileName: String,
+        currentTempC: Double,
+        language: AppLanguage
+    ) {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            REQ_PREHEAT_READY_TAP,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = when (language) {
+            AppLanguage.FRENCH -> "Meticulous prête à extraire ✓"
+            AppLanguage.CHINESE -> "Meticulous 预热完成 ✓"
+            AppLanguage.ENGLISH -> "Meticulous Ready to Brew ✓"
+        }
+        val body = buildString {
+            if (profileName.isNotBlank()) append("$profileName • ")
+            if (currentTempC > 1.0) append("${BrewMath.formatTemp(currentTempC)} • ")
+            append(
+                when (language) {
+                    AppLanguage.FRENCH -> "Appuyez pour ouvrir Cadence et lancer l'extraction."
+                    AppLanguage.CHINESE -> "点击打开 Cadence 开始萃取。"
+                    AppLanguage.ENGLISH -> "Tap to open Cadence and start your shot."
+                }
+            )
+        }
+
+        val notification = NotificationCompat.Builder(this, CHANNEL_COMPLETE)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(openPending)
+            .build()
+
+        runCatching { notificationManager.notify(NOTIF_ID_PREHEAT_READY, notification) }
+    }
+
     companion object {
         const val EXTRA_FINISH_BREW = "com.brewledger.app.EXTRA_FINISH_BREW"
 
         private const val ACTION_START = "com.brewledger.app.action.START_BREW_TIMER"
         private const val ACTION_UPDATE_PHASE = "com.brewledger.app.action.UPDATE_BREW_PHASE"
         private const val ACTION_STOP = "com.brewledger.app.action.STOP_BREW_TIMER"
+        private const val ACTION_START_PREHEAT = "com.brewledger.app.action.START_PREHEAT"
+        private const val ACTION_UPDATE_PREHEAT = "com.brewledger.app.action.UPDATE_PREHEAT"
+        private const val ACTION_PREHEAT_READY = "com.brewledger.app.action.PREHEAT_READY"
+        private const val ACTION_STOP_PREHEAT = "com.brewledger.app.action.STOP_PREHEAT"
 
         private const val EXTRA_MODE = "extra_mode"
         private const val EXTRA_START_REALTIME_MS = "extra_start_realtime_ms"
@@ -367,14 +628,23 @@ class BrewTimerForegroundService : Service() {
         private const val EXTRA_TARGET_MAX_SEC = "extra_target_max_sec"
         private const val EXTRA_BEAN_NAME = "extra_bean_name"
         private const val EXTRA_PHASE = "extra_phase"
+        private const val EXTRA_PROFILE_NAME = "extra_profile_name"
+        private const val EXTRA_CURRENT_TEMP_C = "extra_current_temp_c"
+        private const val EXTRA_TARGET_TEMP_C = "extra_target_temp_c"
+        private const val EXTRA_PREHEAT_READY = "extra_preheat_ready"
 
         private const val CHANNEL_ONGOING = "cadence_brew_timer_ongoing"
         private const val CHANNEL_COMPLETE = "cadence_brew_timer_complete"
         private const val NOTIF_ID_ONGOING = 4001
         private const val NOTIF_ID_COMPLETE = 4002
+        private const val NOTIF_ID_PREHEAT = 4003
+        private const val NOTIF_ID_PREHEAT_READY = 4004
         private const val REQ_OPEN_APP = 5001
         private const val REQ_FINISH_BREW = 5002
         private const val REQ_COMPLETE_TAP = 5003
+        private const val REQ_PREHEAT_OPEN = 5004
+        private const val REQ_PREHEAT_DISMISS = 5005
+        private const val REQ_PREHEAT_READY_TAP = 5006
 
         fun start(
             context: Context,
@@ -413,10 +683,71 @@ class BrewTimerForegroundService : Service() {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
-            runCatching { context.stopService(intent) }
+            runCatching { context.startService(intent) }
             runCatching {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(NOTIF_ID_COMPLETE)
+            }
+        }
+
+        fun startPreheat(
+            context: Context,
+            profileName: String,
+            currentTempC: Double,
+            targetTempC: Double,
+            isReady: Boolean = false
+        ) {
+            val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
+                action = ACTION_START_PREHEAT
+                putExtra(EXTRA_PROFILE_NAME, profileName)
+                putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
+                putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
+                putExtra(EXTRA_PREHEAT_READY, isReady)
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun updatePreheat(
+            context: Context,
+            profileName: String,
+            currentTempC: Double,
+            targetTempC: Double,
+            isReady: Boolean
+        ) {
+            val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
+                action = ACTION_UPDATE_PREHEAT
+                putExtra(EXTRA_PROFILE_NAME, profileName)
+                putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
+                putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
+                putExtra(EXTRA_PREHEAT_READY, isReady)
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun notifyPreheatReady(
+            context: Context,
+            profileName: String,
+            currentTempC: Double,
+            targetTempC: Double
+        ) {
+            val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
+                action = ACTION_PREHEAT_READY
+                putExtra(EXTRA_PROFILE_NAME, profileName)
+                putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
+                putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun stopPreheat(context: Context) {
+            val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
+                action = ACTION_STOP_PREHEAT
+            }
+            runCatching { context.startService(intent) }
+            runCatching {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_ID_PREHEAT)
+                nm.cancel(NOTIF_ID_PREHEAT_READY)
             }
         }
     }

@@ -611,3 +611,272 @@ private fun SeriesToggleChip(
         }
     }
 }
+
+/**
+ * Dual-shot overlay graph comparing Shot A (solid lines) against Shot B (dashed lines)
+ * on shared time, pressure, flow, and weight axes with synchronized scrub readouts.
+ */
+@Composable
+fun ShotCompareGraphCard(
+    telemetryA: ShotTelemetryEntity?,
+    telemetryB: ShotTelemetryEntity?,
+    labelA: String,
+    labelB: String,
+    isFilterBrew: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val samplesA = remember(telemetryA?.samplesJson) {
+        telemetryA?.let { MeticulousShotMapper.decodeSamples(it.samplesJson) }.orEmpty()
+    }
+    val samplesB = remember(telemetryB?.samplesJson) {
+        telemetryB?.let { MeticulousShotMapper.decodeSamples(it.samplesJson) }.orEmpty()
+    }
+    if (samplesA.size < 2 && samplesB.size < 2) return
+
+    var showPressure by remember(isFilterBrew) { mutableStateOf(!isFilterBrew) }
+    var showFlow by remember { mutableStateOf(true) }
+    var showWeight by remember { mutableStateOf(true) }
+    var scrubbedTimeSec by remember(telemetryA?.samplesJson, telemetryB?.samplesJson) {
+        mutableStateOf<Double?>(null)
+    }
+
+    val maxTime = remember(samplesA, samplesB) {
+        maxOf(samplesA.lastOrNull()?.t ?: 0.0, samplesB.lastOrNull()?.t ?: 0.0).coerceAtLeast(1.0)
+    }
+    val maxPressure = remember(samplesA, samplesB) {
+        maxOf(
+            samplesA.maxOfOrNull { it.p } ?: 0.0,
+            samplesB.maxOfOrNull { it.p } ?: 0.0
+        ).coerceAtLeast(10.0)
+    }
+    val maxFlow = remember(samplesA, samplesB) {
+        maxOf(
+            samplesA.maxOfOrNull { it.f } ?: 0.0,
+            samplesB.maxOfOrNull { it.f } ?: 0.0
+        ).coerceAtLeast(4.0)
+    }
+    val maxWeight = remember(samplesA, samplesB) {
+        maxOf(
+            samplesA.maxOfOrNull { it.w } ?: 0.0,
+            samplesB.maxOfOrNull { it.w } ?: 0.0
+        ).coerceAtLeast(20.0)
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Legend header: solid A vs dashed B
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "━━",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = labelA,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "╌╌",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = labelB,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Synchronized scrub readout
+            scrubbedTimeSec?.let { t ->
+                val ptA = samplesA.minByOrNull { kotlin.math.abs(it.t - t) }
+                val ptB = samplesB.minByOrNull { kotlin.math.abs(it.t - t) }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (isFilterBrew) BrewMath.formatMinSec(t) else String.format(Locale.US, "t = %.1fs", t),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (ptA != null) {
+                            Text(
+                                text = "A: " + formatPointSummary(ptA, isFilterBrew),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (ptB != null) {
+                            Text(
+                                text = "B: " + formatPointSummary(ptB, isFilterBrew),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Dual-series Canvas
+            val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            val cursorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(175.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .pointerInput(maxTime) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            scrubbedTimeSec = frac * maxTime
+                        }
+                    }
+                    .pointerInput(maxTime) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            scrubbedTimeSec = frac * maxTime
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                for (i in 0..3) {
+                    val y = h * (i / 3f)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+
+                fun drawCurve(
+                    points: List<ShotTelemetryPoint>,
+                    color: Color,
+                    strokeWidthDp: Float,
+                    dashed: Boolean,
+                    valueOf: (ShotTelemetryPoint) -> Double,
+                    maxVal: Double
+                ) {
+                    if (points.size < 2) return
+                    val safeMax = maxVal.coerceAtLeast(0.001)
+                    val path = Path()
+                    points.forEachIndexed { idx, pt ->
+                        val x = ((pt.t / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                        val normY = (valueOf(pt) / safeMax).toFloat().coerceIn(0f, 1f)
+                        val y = h - normY * h
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = if (dashed) color.copy(alpha = 0.65f) else color,
+                        style = Stroke(
+                            width = strokeWidthDp.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = if (dashed) dashEffect else null
+                        )
+                    )
+                }
+
+                // Draw Shot B first (dashed), then Shot A on top (solid)
+                if (showWeight) {
+                    drawCurve(samplesB, WeightColor, 2.0f, dashed = true, { it.w }, maxWeight)
+                    drawCurve(samplesA, WeightColor, 2.5f, dashed = false, { it.w }, maxWeight)
+                }
+                if (showFlow) {
+                    drawCurve(samplesB, FlowColor, 1.9f, dashed = true, { it.f }, maxFlow)
+                    drawCurve(samplesA, FlowColor, 2.3f, dashed = false, { it.f }, maxFlow)
+                }
+                if (!isFilterBrew && showPressure) {
+                    drawCurve(samplesB, PressureColor, 2.0f, dashed = true, { it.p }, maxPressure)
+                    drawCurve(samplesA, PressureColor, 2.6f, dashed = false, { it.p }, maxPressure)
+                }
+
+                scrubbedTimeSec?.let { t ->
+                    val x = ((t / maxTime).toFloat().coerceIn(0f, 1f)) * w
+                    drawLine(
+                        color = cursorColor,
+                        start = Offset(x, 0f),
+                        end = Offset(x, h),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+            }
+
+            // Legend toggles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isFilterBrew) {
+                    SeriesToggleChip("Pressure", PressureColor, showPressure) { showPressure = !showPressure }
+                }
+                SeriesToggleChip(if (isFilterBrew) "Flow (g/s)" else "Flow", FlowColor, showFlow) {
+                    showFlow = !showFlow
+                }
+                SeriesToggleChip(if (isFilterBrew) "Water (g)" else "Weight", WeightColor, showWeight) {
+                    showWeight = !showWeight
+                }
+            }
+        }
+    }
+}
+
+private fun formatPointSummary(pt: ShotTelemetryPoint, isFilter: Boolean): String =
+    if (isFilter) {
+        String.format(Locale.US, "%.1fg • %.1f g/s", pt.w, pt.f)
+    } else {
+        String.format(Locale.US, "%.1f bar • %.1f mL/s • %.1fg", pt.p, pt.f, pt.w)
+    }
+

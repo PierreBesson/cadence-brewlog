@@ -55,6 +55,7 @@ sealed interface BrewAlertEvent {
     data object EspressoBloomStart : BrewAlertEvent
     data object EspressoBloomEnd : BrewAlertEvent
     data object EspressoTargetReached : BrewAlertEvent
+    data class MeticulousPreheatReady(val profileName: String) : BrewAlertEvent
 }
 
 /**
@@ -217,6 +218,18 @@ class BrewAlertEngine(context: Context) {
                 if (settings.hapticEnabled) vibrateTargetReached()
                 if (settings.voiceEnabled) {
                     speak(espressoTargetVoiceText(language), language)
+                }
+            }
+            is BrewAlertEvent.MeticulousPreheatReady -> {
+                if (settings.soundEnabled) playTargetReachedChime()
+                if (settings.hapticEnabled) vibrateTargetReached()
+                if (settings.voiceEnabled) {
+                    val voice = when (language) {
+                        AppLanguage.FRENCH -> "Meticulous prête à extraire."
+                        AppLanguage.CHINESE -> "Meticulous 预热完成，可以萃取。"
+                        AppLanguage.ENGLISH -> "Meticulous is ready to brew."
+                    }
+                    speak(voice, language)
                 }
             }
         }

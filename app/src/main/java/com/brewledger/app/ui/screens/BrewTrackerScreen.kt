@@ -881,6 +881,22 @@ private fun BrewExtractionStepContent(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
+                            if (!isFilter &&
+                                meticulousConfig.isEnabled &&
+                                meticulousConfig.baseUrl.isNotBlank() &&
+                                com.brewledger.app.meticulous.MeticulousProfilePatcher.hasMachineAdjustableParams(tip)
+                            ) {
+                                Text(
+                                    text = when (strings.language) {
+                                        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "⚡ Met à jour le profil sur Meticulous"
+                                        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "⚡ 将同步推送参数至 Meticulous"
+                                        com.brewledger.app.ui.i18n.AppLanguage.ENGLISH -> "⚡ Also loads adjusted profile on Meticulous"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                         FilledTonalButton(
                             onClick = { onApplyNextDialInTip(tip) },

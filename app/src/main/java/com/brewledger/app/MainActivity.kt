@@ -351,6 +351,88 @@ fun BrewLedgerApp(
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
     var showMeticulousImportSheet by rememberSaveable { mutableStateOf(false) }
 
+    // Meticulous Preheat Foreground Notification: live chamber temp progress + ready chime/alert
+    var preheatNotifStarted by remember { mutableStateOf(false) }
+    var preheatReadyNotified by remember { mutableStateOf(false) }
+    var lastPreheatTempBucket by remember { mutableStateOf(-1) }
+
+    LaunchedEffect(
+        meticulousShotPrepActive,
+        activeBrew.isTimerRunning,
+        meticulousLiveState.status,
+        meticulousLiveState.temperatureC,
+        meticulousLiveState.machineState,
+        meticulousLiveState.stageName,
+        meticulousLiveState.activeProfileName,
+        activeBrew.selectedProfileName,
+        activeBrew.temperatureCelsius
+    ) {
+        val isExtracting = meticulousLiveState.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.EXTRACTING
+        if (meticulousShotPrepActive && !activeBrew.isTimerRunning && !isExtracting) {
+            if (!preheatNotifStarted &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            val profileName = meticulousLiveState.activeProfileName.ifBlank { activeBrew.selectedProfileName }
+            val targetTemp = meticulousLiveState.targetTempC ?: activeBrew.temperatureCelsius
+            val currentTemp = meticulousLiveState.temperatureC
+            val mState = meticulousLiveState.machineState.lowercase(java.util.Locale.ROOT)
+            val sName = meticulousLiveState.stageName.lowercase(java.util.Locale.ROOT)
+            val isReady = mState.contains("click") || mState.contains("ready") ||
+                sName.contains("click") || sName.contains("ready") ||
+                (currentTemp > 1.0 && currentTemp >= targetTemp - 1.0)
+            val tempBucket = (currentTemp * 2.0).toInt() // 0.5°C granularity
+
+            if (!preheatNotifStarted) {
+                preheatNotifStarted = true
+                lastPreheatTempBucket = tempBucket
+                if (isReady) {
+                    preheatReadyNotified = true
+                    BrewTimerForegroundService.notifyPreheatReady(
+                        context = context,
+                        profileName = profileName,
+                        currentTempC = currentTemp,
+                        targetTempC = targetTemp
+                    )
+                } else {
+                    BrewTimerForegroundService.startPreheat(
+                        context = context,
+                        profileName = profileName,
+                        currentTempC = currentTemp,
+                        targetTempC = targetTemp,
+                        isReady = false
+                    )
+                }
+            } else if (isReady && !preheatReadyNotified) {
+                preheatReadyNotified = true
+                lastPreheatTempBucket = tempBucket
+                BrewTimerForegroundService.notifyPreheatReady(
+                    context = context,
+                    profileName = profileName,
+                    currentTempC = currentTemp,
+                    targetTempC = targetTemp
+                )
+            } else if (tempBucket != lastPreheatTempBucket) {
+                lastPreheatTempBucket = tempBucket
+                BrewTimerForegroundService.updatePreheat(
+                    context = context,
+                    profileName = profileName,
+                    currentTempC = currentTemp,
+                    targetTempC = targetTemp,
+                    isReady = isReady
+                )
+            }
+        } else if (preheatNotifStarted) {
+            preheatNotifStarted = false
+            preheatReadyNotified = false
+            lastPreheatTempBucket = -1
+            BrewTimerForegroundService.stopPreheat(context)
+        }
+    }
+
     LaunchedEffect(preferencesRestoredSignal) {
         if (preferencesRestoredSignal > 0) {
             onReloadPreferences()
@@ -1075,15 +1157,16 @@ fun BrewLedgerApp(
                     callbacks = com.brewledger.app.ui.screens.BrewTrackerCallbacks(
                         onUpdateAlertSettings = onUpdateAlertSettings,
                         onApplyNextDialInTip = { tip ->
-                            tip.suggestedGrind?.let { viewModel.updateGrindSize(it) }
-                            tip.suggestedTempC?.let { viewModel.updateTemperature(it) }
-                            tip.suggestedBloomSec?.let { viewModel.updatePreInfusionSeconds(it) }
-                            tip.suggestedYieldGrams?.let { viewModel.updateYield(it) }
+                            val selectedProf = shotProfiles.firstOrNull {
+                                it.profileKey == activeBrew.selectedProfileKey
+                            }
+                            viewModel.applyDialInPrescriptionToMeticulous(
+                                tip = tip,
+                                selectedProfile = selectedProf,
+                                localAppliedMessage = strings.tipAppliedMsg
+                            )
                             nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
                             tipVersion += 1
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(strings.tipAppliedMsg)
-                            }
                         },
                         onDismissNextDialInTip = {
                             nextDialInPreferences.clearTip(activeBrew.selectedBeanId, activeBrew.brewMode)
@@ -1173,6 +1256,7 @@ fun BrewLedgerApp(
                 onLogCoffeeShopDrink = viewModel::logCoffeeShopDrink,
                 meticulousEnabled = meticulousConfig.isEnabled,
                 onOpenMeticulousImport = { showMeticulousImportSheet = true },
+                onRateMeticulousShot = viewModel::rateMeticulousShot,
                 observeShotTelemetry = viewModel::observeShotTelemetry,
                 modifier = Modifier.padding(innerPadding)
             )

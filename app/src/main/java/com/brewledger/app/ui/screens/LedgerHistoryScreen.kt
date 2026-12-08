@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
@@ -58,6 +61,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -107,7 +111,9 @@ import com.brewledger.app.ui.components.HomeLogoIcon
 import com.brewledger.app.ui.components.MeticulousLogoIcon
 import com.brewledger.app.ui.components.PortafilterIcon
 import com.brewledger.app.ui.components.ProcessTagIcon
+import com.brewledger.app.ui.components.ShotCompareGraphCard
 import com.brewledger.app.ui.components.ShotGraphCard
+import com.brewledger.app.ui.i18n.AppLanguage
 import com.brewledger.app.ui.i18n.BeanLocalizer
 import com.brewledger.app.ui.i18n.LocalStrings
 import com.brewledger.app.ui.i18n.extractionShortLabel
@@ -159,12 +165,14 @@ fun LedgerHistoryScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     meticulousEnabled: Boolean = false,
     onOpenMeticulousImport: () -> Unit = {},
+    onRateMeticulousShot: (BrewEntryEntity, String?) -> Unit = { _, _ -> },
     observeShotTelemetry: (Long) -> Flow<ShotTelemetryEntity?> = { flowOf(null) },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     var inspectedBrew by remember { mutableStateOf<BrewEntryEntity?>(null) }
+    var comparingBrew by remember { mutableStateOf<BrewEntryEntity?>(null) }
     var showAddCoffeeShopSheet by remember { mutableStateOf(false) }
     var collapsedDays by remember { mutableStateOf(setOf<LocalDate>()) }
 
@@ -690,10 +698,22 @@ fun LedgerHistoryScreen(
         val telemetry by remember(latestEntry.id) {
             observeShotTelemetry(latestEntry.id)
         }.collectAsStateWithLifecycle(initialValue = null)
+        val sameBeanBrews = remember(allBrews, latestEntry.id, latestEntry.coffeeBeanId, latestEntry.coffeeNameSnapshot, latestEntry.brewMethod) {
+            findSameBeanComparisonCandidates(allBrews, latestEntry)
+        }
         BrewDetailSheet(
             brew = latestEntry,
             beans = beans,
             telemetry = telemetry,
+            sameBeanCount = sameBeanBrews.size,
+            meticulousEnabled = meticulousEnabled,
+            onCompare = {
+                inspectedBrew = null
+                comparingBrew = latestEntry
+            },
+            onRateMeticulousShot = { rating ->
+                onRateMeticulousShot(latestEntry, rating)
+            },
             onDismiss = { inspectedBrew = null },
             onRepeat = {
                 inspectedBrew = null
@@ -708,6 +728,23 @@ fun LedgerHistoryScreen(
                 onDeleteBrew(latestEntry)
             }
         )
+    }
+
+    comparingBrew?.let { baseEntry ->
+        val latestA = allBrews.firstOrNull { it.id == baseEntry.id } ?: baseEntry
+        val candidates = remember(allBrews, latestA.id, latestA.coffeeBeanId, latestA.coffeeNameSnapshot, latestA.brewMethod) {
+            findSameBeanComparisonCandidates(allBrews, latestA)
+        }
+        if (candidates.isNotEmpty()) {
+            ShotCompareSheet(
+                shotA = latestA,
+                candidates = candidates,
+                observeShotTelemetry = observeShotTelemetry,
+                onDismiss = { comparingBrew = null }
+            )
+        } else {
+            comparingBrew = null
+        }
     }
 }
 
@@ -1255,6 +1292,10 @@ private fun BrewDetailSheet(
     brew: BrewEntryEntity,
     beans: List<CoffeeBeanEntity>,
     telemetry: ShotTelemetryEntity?,
+    sameBeanCount: Int = 0,
+    meticulousEnabled: Boolean = false,
+    onCompare: () -> Unit = {},
+    onRateMeticulousShot: (String?) -> Unit = {},
     onDismiss: () -> Unit,
     onRepeat: () -> Unit,
     onSaveUpdated: (BrewEntryEntity) -> Unit,
@@ -1360,6 +1401,91 @@ private fun BrewDetailSheet(
                         contentDescription = strings.deleteLabel,
                         tint = MaterialTheme.colorScheme.error
                     )
+                }
+            }
+
+            val canRateMeticulous = meticulousEnabled &&
+                !brew.meticulousShotId.isNullOrBlank() &&
+                !brew.meticulousShotId.startsWith("pourover:")
+
+            if (sameBeanCount > 0 || canRateMeticulous) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (sameBeanCount > 0) {
+                        val compareLabel = when (strings.language) {
+                            AppLanguage.FRENCH -> "Comparer ($sameBeanCount)"
+                            AppLanguage.CHINESE -> "对比同豆萃取 ($sameBeanCount)"
+                            AppLanguage.ENGLISH -> "Compare ($sameBeanCount)"
+                        }
+                        FilledTonalButton(
+                            onClick = onCompare,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CompareArrows,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = compareLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (canRateMeticulous) {
+                        Spacer(Modifier.weight(1f))
+                        val rateLabel = when (strings.language) {
+                            AppLanguage.FRENCH -> "Meticulous"
+                            AppLanguage.CHINESE -> "同步评分"
+                            AppLanguage.ENGLISH -> "Meticulous"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = rateLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                                IconButton(
+                                    onClick = { onRateMeticulousShot("like") },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ThumbUp,
+                                        contentDescription = "Like on Meticulous",
+                                        tint = DialedInGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRateMeticulousShot("dislike") },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ThumbDown,
+                                        contentDescription = "Dislike on Meticulous",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2172,3 +2298,453 @@ private fun formatTimeOnly(epochMillis: Long): String {
     val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
     return formatter.format(Date(epochMillis))
 }
+
+internal fun findSameBeanComparisonCandidates(
+    allBrews: List<BrewEntryEntity>,
+    target: BrewEntryEntity
+): List<BrewEntryEntity> {
+    val targetName = target.coffeeNameSnapshot.trim().lowercase(Locale.ROOT)
+    return allBrews
+        .asSequence()
+        .filter { other ->
+            if (other.id == target.id) return@filter false
+            if (!other.brewMethod.equals(target.brewMethod, ignoreCase = true)) return@filter false
+            val sameBeanId = target.coffeeBeanId != null && other.coffeeBeanId == target.coffeeBeanId
+            val sameBeanName = targetName.isNotEmpty() &&
+                other.coffeeNameSnapshot.trim().lowercase(Locale.ROOT) == targetName
+            sameBeanId || sameBeanName
+        }
+        .sortedByDescending { it.createdAt }
+        .toList()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShotCompareSheet(
+    shotA: BrewEntryEntity,
+    candidates: List<BrewEntryEntity>,
+    observeShotTelemetry: (Long) -> Flow<ShotTelemetryEntity?>,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isFilter = BrewMode.fromNameOrDefault(shotA.brewMethod) == BrewMode.FILTER
+
+    // Default Shot B: prefer previous chronological shot of the same bean, else newest candidate
+    val defaultB = remember(shotA.id, candidates) {
+        candidates.firstOrNull { it.createdAt < shotA.createdAt } ?: candidates.first()
+    }
+    var selectedBId by remember(shotA.id, candidates) { mutableStateOf(defaultB.id) }
+    val shotB = candidates.firstOrNull { it.id == selectedBId } ?: defaultB
+
+    val telemetryA by remember(shotA.id) { observeShotTelemetry(shotA.id) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val telemetryB by remember(shotB.id) { observeShotTelemetry(shotB.id) }
+        .collectAsStateWithLifecycle(initialValue = null)
+
+    val localizedBeanName = BeanLocalizer.localizeCoffeeName(shotA.coffeeNameSnapshot, strings.language)
+    val labelA = "A • ${formatLedgerTimestamp(shotA.createdAt)}"
+    val labelB = "B • ${formatLedgerTimestamp(shotB.createdAt)}"
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CompareArrows,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = when (strings.language) {
+                                AppLanguage.FRENCH -> "Comparer les extractions"
+                                AppLanguage.CHINESE -> "同豆萃取对比"
+                                AppLanguage.ENGLISH -> "Compare Shots"
+                            },
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                    }
+                    Text(
+                        text = localizedBeanName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = strings.dismissLabel)
+                }
+            }
+
+            // Shot B selector strip
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = when (strings.language) {
+                        AppLanguage.FRENCH -> "Choisir l'extraction B (pointillée)"
+                        AppLanguage.CHINESE -> "选择对比萃取 B（虚线）"
+                        AppLanguage.ENGLISH -> "Compare against Shot B (dashed)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    candidates.forEach { candidate ->
+                        val avgScore = DialInGuideData.averageSensoryScore(
+                            candidate.sweetness,
+                            candidate.clarity,
+                            candidate.acidity,
+                            candidate.body
+                        )
+                        val chipLabel = buildString {
+                            append(formatLedgerTimestamp(candidate.createdAt))
+                            if (candidate.doseGrams > 0.0 && candidate.yieldGrams > 0.0) {
+                                append(" · ${BrewMath.formatGrams(candidate.yieldGrams)}")
+                            }
+                            if (avgScore != null) {
+                                append(String.format(Locale.US, " · ★%.1f", avgScore))
+                            }
+                            if (candidate.hasShotGraph) {
+                                append(" 📈")
+                            }
+                        }
+                        FilterChip(
+                            selected = candidate.id == shotB.id,
+                            onClick = { selectedBId = candidate.id },
+                            label = {
+                                Text(
+                                    text = chipLabel,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Overlaid curve graph when telemetry is available for Shot A or Shot B
+            if (telemetryA != null || telemetryB != null) {
+                ShotCompareGraphCard(
+                    telemetryA = telemetryA,
+                    telemetryB = telemetryB,
+                    labelA = labelA,
+                    labelB = labelB,
+                    isFilterBrew = isFilter
+                )
+            }
+
+            // Side-by-side parameter & sensory comparison table
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Column headers
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = when (strings.language) {
+                                AppLanguage.FRENCH -> "Paramètre"
+                                AppLanguage.CHINESE -> "参数"
+                                AppLanguage.ENGLISH -> "Metric"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1.0f)
+                        )
+                        Text(
+                            text = "A (${formatTimeOnly(shotA.createdAt)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(0.95f)
+                        )
+                        Text(
+                            text = "B (${formatTimeOnly(shotB.createdAt)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.weight(0.95f)
+                        )
+                        Text(
+                            text = "Δ (A−B)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(0.75f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    CompareMetricRow(
+                        label = strings.statGrind,
+                        valA = shotA.grindSize.ifBlank { "—" },
+                        valB = shotB.grindSize.ifBlank { "—" },
+                        delta = computeNumericDelta(shotA.grindSize.toDoubleOrNull(), shotB.grindSize.toDoubleOrNull(), "")
+                    )
+                    CompareMetricRow(
+                        label = strings.statDose,
+                        valA = BrewMath.formatGrams(shotA.doseGrams),
+                        valB = BrewMath.formatGrams(shotB.doseGrams),
+                        delta = computeNumericDelta(shotA.doseGrams, shotB.doseGrams, "g")
+                    )
+                    CompareMetricRow(
+                        label = if (isFilter) strings.statWater else strings.statYield,
+                        valA = BrewMath.formatGrams(shotA.yieldGrams),
+                        valB = BrewMath.formatGrams(shotB.yieldGrams),
+                        delta = computeNumericDelta(shotA.yieldGrams, shotB.yieldGrams, "g")
+                    )
+                    val ratioA = BrewMath.ratio(shotA.doseGrams, shotA.yieldGrams)
+                    val ratioB = BrewMath.ratio(shotB.doseGrams, shotB.yieldGrams)
+                    CompareMetricRow(
+                        label = strings.statRatio,
+                        valA = BrewMath.formatRatioDetailed(shotA.doseGrams, shotA.yieldGrams),
+                        valB = BrewMath.formatRatioDetailed(shotB.doseGrams, shotB.yieldGrams),
+                        delta = computeNumericDelta(ratioA, ratioB, "")
+                    )
+                    CompareMetricRow(
+                        label = strings.statTotal,
+                        valA = if (isFilter) BrewMath.formatMinSec(shotA.timeSeconds) else BrewMath.formatSeconds(shotA.timeSeconds),
+                        valB = if (isFilter) BrewMath.formatMinSec(shotB.timeSeconds) else BrewMath.formatSeconds(shotB.timeSeconds),
+                        delta = computeNumericDelta(shotA.timeSeconds, shotB.timeSeconds, "s")
+                    )
+                    if (!isFilter) {
+                        CompareMetricRow(
+                            label = strings.statBloom,
+                            valA = BrewMath.formatSeconds(shotA.preInfusionSeconds),
+                            valB = BrewMath.formatSeconds(shotB.preInfusionSeconds),
+                            delta = computeNumericDelta(shotA.preInfusionSeconds, shotB.preInfusionSeconds, "s")
+                        )
+                    }
+                    CompareMetricRow(
+                        label = strings.statTemp,
+                        valA = BrewMath.formatTemp(shotA.temperatureCelsius),
+                        valB = BrewMath.formatTemp(shotB.temperatureCelsius),
+                        delta = computeNumericDelta(shotA.temperatureCelsius, shotB.temperatureCelsius, "°")
+                    )
+                    if (shotA.tdsPercent != null || shotB.tdsPercent != null) {
+                        CompareMetricRow(
+                            label = "TDS",
+                            valA = shotA.tdsPercent?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—",
+                            valB = shotB.tdsPercent?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—",
+                            delta = computeNumericDelta(shotA.tdsPercent, shotB.tdsPercent, "%")
+                        )
+                    }
+                    if (shotA.extractionYieldPercent != null || shotB.extractionYieldPercent != null) {
+                        CompareMetricRow(
+                            label = "EY%",
+                            valA = shotA.extractionYieldPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—",
+                            valB = shotB.extractionYieldPercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—",
+                            delta = computeNumericDelta(shotA.extractionYieldPercent, shotB.extractionYieldPercent, "%")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    val extA = ExtractionLevel.fromNameOrDefault(shotA.extractionLevel)
+                    val extB = ExtractionLevel.fromNameOrDefault(shotB.extractionLevel)
+                    CompareMetricRow(
+                        label = strings.statTaste,
+                        valA = strings.extractionShortLabel(extA),
+                        valB = strings.extractionShortLabel(extB),
+                        delta = ""
+                    )
+
+                    val avgA = DialInGuideData.averageSensoryScore(shotA.sweetness, shotA.clarity, shotA.acidity, shotA.body)
+                    val avgB = DialInGuideData.averageSensoryScore(shotB.sweetness, shotB.clarity, shotB.acidity, shotB.body)
+                    if (avgA != null || avgB != null) {
+                        CompareMetricRow(
+                            label = "★ Avg",
+                            valA = avgA?.let { String.format(Locale.US, "%.1f/5", it) } ?: "—",
+                            valB = avgB?.let { String.format(Locale.US, "%.1f/5", it) } ?: "—",
+                            delta = computeNumericDelta(avgA, avgB, "★"),
+                            highlightPositive = true
+                        )
+                        CompareMetricRow(
+                            label = strings.statSweet,
+                            valA = if (shotA.sweetness > 0) "${shotA.sweetness}/5" else "—",
+                            valB = if (shotB.sweetness > 0) "${shotB.sweetness}/5" else "—",
+                            delta = computeIntDelta(shotA.sweetness, shotB.sweetness),
+                            highlightPositive = true
+                        )
+                        CompareMetricRow(
+                            label = strings.statClarity,
+                            valA = if (shotA.clarity > 0) "${shotA.clarity}/5" else "—",
+                            valB = if (shotB.clarity > 0) "${shotB.clarity}/5" else "—",
+                            delta = computeIntDelta(shotA.clarity, shotB.clarity),
+                            highlightPositive = true
+                        )
+                        CompareMetricRow(
+                            label = strings.statAcidity,
+                            valA = if (shotA.acidity > 0) "${shotA.acidity}/5" else "—",
+                            valB = if (shotB.acidity > 0) "${shotB.acidity}/5" else "—",
+                            delta = computeIntDelta(shotA.acidity, shotB.acidity),
+                            highlightPositive = true
+                        )
+                        CompareMetricRow(
+                            label = strings.statBody,
+                            valA = if (shotA.body > 0) "${shotA.body}/5" else "—",
+                            valB = if (shotB.body > 0) "${shotB.body}/5" else "—",
+                            delta = computeIntDelta(shotA.body, shotB.body),
+                            highlightPositive = true
+                        )
+                    }
+                }
+            }
+
+            // Tasting Notes side-by-side
+            if (shotA.tastingNotes.isNotBlank() || shotB.tastingNotes.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "A • ${strings.notesLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = shotA.tastingNotes.ifBlank { "—" },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "B • ${strings.notesLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = shotB.tastingNotes.ifBlank { "—" },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CompareMetricRow(
+    label: String,
+    valA: String,
+    valB: String,
+    delta: String,
+    highlightPositive: Boolean = false
+) {
+    val deltaColor = when {
+        delta.isBlank() || delta == "0" -> MaterialTheme.colorScheme.onSurfaceVariant
+        highlightPositive && delta.startsWith("+") -> DialedInGreen
+        highlightPositive && delta.startsWith("-") -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.0f)
+        )
+        Text(
+            text = valA,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.95f)
+        )
+        Text(
+            text = valB,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.95f)
+        )
+        Text(
+            text = delta.ifBlank { "—" },
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (delta.isNotBlank()) FontWeight.Bold else FontWeight.Normal,
+            color = deltaColor,
+            maxLines = 1,
+            modifier = Modifier.weight(0.75f)
+        )
+    }
+}
+
+private fun computeNumericDelta(a: Double?, b: Double?, suffix: String): String {
+    if (a == null || b == null) return ""
+    val diff = a - b
+    if (kotlin.math.abs(diff) < 0.05) return ""
+    val sign = if (diff > 0) "+" else ""
+    return String.format(Locale.US, "%s%.1f%s", sign, diff, suffix)
+}
+
+private fun computeIntDelta(a: Int, b: Int): String {
+    if (a <= 0 || b <= 0) return ""
+    val diff = a - b
+    if (diff == 0) return ""
+    return if (diff > 0) "+$diff" else "$diff"
+}
+

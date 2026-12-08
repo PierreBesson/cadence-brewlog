@@ -149,6 +149,42 @@ class MeticulousApiClient(
         executeGet("$validBase/api/v1/profile/load/$encodedId") { Unit }
     }
 
+    /**
+     * Loads an arbitrary / patched Meticulous profile JSON onto the machine without overwriting
+     * the saved profile library (`POST /api/v1/profile/load`).
+     */
+    suspend fun loadProfileFromJson(baseUrl: String, profileJson: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        executePost("$validBase/api/v1/profile/load", profileJson) { Unit }
+    }
+
+    /**
+     * Pushes a shot rating (`"like"`, `"dislike"`, or `null` to clear) to Meticulous history
+     * (`POST /api/v1/history/rating/{shot_id}`).
+     */
+    suspend fun rateShot(baseUrl: String, shotId: String, rating: String?): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        val cleanId = shotId.trim()
+        if (cleanId.isEmpty() || cleanId.startsWith("pourover:")) {
+            return@withContext Result.failure(IllegalArgumentException("Unsupported shot ID for rating: $shotId"))
+        }
+        val normalizedRating = when (rating?.lowercase(Locale.US)) {
+            "like" -> "like"
+            "dislike" -> "dislike"
+            null, "" -> null
+            else -> return@withContext Result.failure(IllegalArgumentException("Invalid rating: $rating"))
+        }
+        val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
+        val payload = buildJsonObject {
+            if (normalizedRating == null) {
+                put("rating", kotlinx.serialization.json.JsonNull)
+            } else {
+                put("rating", normalizedRating)
+            }
+        }.toString()
+        executePost("$validBase/api/v1/history/rating/$encodedId", payload) { Unit }
+    }
+
     suspend fun executeAction(baseUrl: String, action: String): Result<Unit> = withContext(Dispatchers.IO) {
         val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
         val cleanAction = action.trim().lowercase(Locale.US)

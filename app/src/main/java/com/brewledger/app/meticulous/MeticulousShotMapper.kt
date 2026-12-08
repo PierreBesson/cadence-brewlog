@@ -477,6 +477,31 @@ object MeticulousShotMapper {
             telemetry.profileAuthor.contains("Pour-Over", ignoreCase = true)
     }
 
+    /**
+     * Maps Cadence evaluation metrics to Meticulous's native shot rating (`"like"`, `"dislike"`, or `null`).
+     */
+    fun computeMeticulousRating(
+        isDialedIn: Boolean,
+        isFavorite: Boolean,
+        extractionLevel: com.brewledger.app.data.ExtractionLevel,
+        avgSensoryScore: Double?
+    ): String? {
+        if (isDialedIn || isFavorite) return "like"
+        if (avgSensoryScore != null) {
+            return when {
+                avgSensoryScore >= 4.0 -> "like"
+                avgSensoryScore <= 2.2 -> "dislike"
+                else -> null
+            }
+        }
+        return when (extractionLevel) {
+            com.brewledger.app.data.ExtractionLevel.BALANCED -> "like"
+            com.brewledger.app.data.ExtractionLevel.UNDER,
+            com.brewledger.app.data.ExtractionLevel.OVER -> "dislike"
+            else -> null
+        }
+    }
+
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0
     private fun round2(v: Double): Double = (v * 100.0).roundToInt() / 100.0
 }
