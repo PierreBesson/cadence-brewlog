@@ -1743,37 +1743,13 @@ private fun BrewDetailSheet(
                     }
                 }
                 if (editedLocationType == BrewLocationType.COFFEE_SHOP) {
-                    OutlinedTextField(
+                    CoffeeShopAutocompleteField(
                         value = editedLocationName,
                         onValueChange = { editedLocationName = it },
-                        label = { Text(strings.coffeeShopNameLabel) },
-                        placeholder = { Text(strings.coffeeShopNamePlaceholder) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = CoffeeShopLogoIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        suggestions = DEFAULT_COFFEE_SHOPS,
+                        label = strings.coffeeShopNameLabel,
+                        placeholder = strings.coffeeShopNamePlaceholder
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DEFAULT_COFFEE_SHOPS.forEach { shop ->
-                            FilterChip(
-                                selected = editedLocationName.equals(shop, ignoreCase = true),
-                                onClick = { editedLocationName = shop },
-                                label = { Text(shop, maxLines = 1) }
-                            )
-                        }
-                    }
                 }
             }
 
@@ -2027,6 +2003,7 @@ private fun DateTimeEditorRow(
 }
 
 internal val DEFAULT_COFFEE_SHOPS = listOf(
+    "Substance Café, Paris",
     "Clove, Paris",
     "Motors, Paris",
     "Tiba, Paris",
@@ -2035,6 +2012,80 @@ internal val DEFAULT_COFFEE_SHOPS = listOf(
     "Tactile, Paris",
     "L'arbre à café, Paris"
 )
+
+private fun normalizeShopQuery(text: String): String =
+    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        .lowercase(Locale.ROOT)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CoffeeShopAutocompleteField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    suggestions: List<String>,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val filtered = remember(value, suggestions) {
+        val query = normalizeShopQuery(value.trim())
+        if (query.isEmpty()) {
+            suggestions
+        } else {
+            suggestions.filter { normalizeShopQuery(it).contains(query) }
+        }
+    }
+    val hasExactMatch = filtered.size == 1 && filtered.first().equals(value.trim(), ignoreCase = true)
+    val showMenu = expanded && filtered.isNotEmpty() && !hasExactMatch
+
+    androidx.compose.material3.ExposedDropdownMenuBox(
+        expanded = showMenu,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { next ->
+                onValueChange(next)
+                expanded = true
+            },
+            label = { Text(label) },
+            placeholder = { Text(placeholder) },
+            leadingIcon = {
+                Icon(
+                    imageVector = CoffeeShopLogoIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = {
+                androidx.compose.material3.ExposedDropdownMenuDefaults.TrailingIcon(expanded = showMenu)
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(androidx.compose.material3.MenuAnchorType.PrimaryEditable, enabled = true)
+        )
+        ExposedDropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { expanded = false }
+        ) {
+            filtered.forEach { shop ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(shop, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = {
+                        onValueChange(shop)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2100,41 +2151,14 @@ internal fun QuickCoffeeShopLogSheet(
                 )
             }
 
-            // Coffee Shop Name + Recent suggestions
-            OutlinedTextField(
+            // Coffee Shop Name (autocomplete only, no pills)
+            CoffeeShopAutocompleteField(
                 value = shopName,
                 onValueChange = { shopName = it },
-                label = { Text(strings.coffeeShopNameLabel) },
-                placeholder = { Text(strings.coffeeShopNamePlaceholder) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = CoffeeShopLogoIcon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                suggestions = recentCoffeeShops.ifEmpty { DEFAULT_COFFEE_SHOPS },
+                label = strings.coffeeShopNameLabel,
+                placeholder = strings.coffeeShopNamePlaceholder
             )
-
-            if (recentCoffeeShops.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    recentCoffeeShops.forEach { shop ->
-                        FilterChip(
-                            selected = shopName.equals(shop, ignoreCase = true),
-                            onClick = { shopName = shop },
-                            label = { Text(shop, maxLines = 1) }
-                        )
-                    }
-                }
-            }
 
             // Coffee / Drink Name & Optional Roaster
             OutlinedTextField(

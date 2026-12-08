@@ -714,7 +714,7 @@ fun BrewLedgerApp(
                 }
                 .map { it.locationName.trim() }
                 .filter { it.isNotBlank() }
-            (logged + com.brewledger.app.ui.screens.DEFAULT_COFFEE_SHOPS)
+            (listOf(com.brewledger.app.ui.screens.DEFAULT_COFFEE_SHOPS.first()) + logged + com.brewledger.app.ui.screens.DEFAULT_COFFEE_SHOPS)
                 .distinctBy { it.lowercase(java.util.Locale.ROOT) }
                 .take(16)
         }
