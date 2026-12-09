@@ -264,7 +264,7 @@ data class PourMarker(
 
 @Serializable
 data class FilterTelemetryMeta(
-    val mode: String = "FILTER",
+    val mode: String = "",
     val pourMarkers: List<PourMarker> = emptyList()
 )
 

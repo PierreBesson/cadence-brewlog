@@ -228,7 +228,7 @@ object ShotCurveAnalysisParser {
         espressoDiagnostics: EspressoCurveDiagnostics? = null
     ): String {
         val samples = MeticulousShotMapper.decodeSamples(telemetry.samplesJson)
-        val isFilter = brewMode == BrewMode.FILTER || MeticulousShotMapper.isFilterTelemetry(telemetry)
+        val isFilter = brewMode == BrewMode.FILTER
         val diagnostics = espressoDiagnostics ?: if (!isFilter) {
             extractEspressoDiagnostics(samples, telemetry.profileName)
         } else {
@@ -648,7 +648,7 @@ class GeminiNanoShotAnalyzer {
         }.getOrDefault(false)
         if (!available) return@withContext null
 
-        val isFilter = brewMode == BrewMode.FILTER || MeticulousShotMapper.isFilterTelemetry(telemetry)
+        val isFilter = brewMode == BrewMode.FILTER
         val diagnostics = if (!isFilter) {
             val samples = MeticulousShotMapper.decodeSamples(telemetry.samplesJson)
             ShotCurveAnalysisParser.extractEspressoDiagnostics(samples, telemetry.profileName)

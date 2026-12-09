@@ -119,4 +119,32 @@ class GeminiNanoShotAnalyzerTest {
         assertEquals("17.5", adjusted!!.suggestedGrind)
         assertTrue(adjusted.summaryText.startsWith("Coarsen grind by 0.5."))
     }
+
+    @Test
+    fun espressoProfileJsonIsNotMisclassifiedAsFilter() {
+        val espressoTelemetry = ShotTelemetryEntity(
+            brewEntryId = 1L,
+            profileName = "Substance shot",
+            profileAuthor = "meticulous",
+            profileJson = """{"id":"sub-1","name":"Substance shot","stages":[{"name":"Preinfusion"},{"name":"Extract"}]}""",
+            samplesJson = """[{"t":0.0,"p":0.0,"f":0.0,"w":0.0},{"t":10.0,"p":0.0,"f":1.2,"w":4.0},{"t":15.0,"p":9.0,"f":7.4,"w":25.0},{"t":25.0,"p":9.0,"f":3.5,"w":49.3}]""",
+            peakPressureBar = 9.0,
+            peakFlowMlPerSec = 7.4
+        )
+        assertEquals(false, MeticulousShotMapper.isFilterTelemetry(espressoTelemetry))
+        val prompt = ShotCurveAnalysisParser.buildPrompt(
+            telemetry = espressoTelemetry,
+            brewMode = BrewMode.ESPRESSO,
+            doseGrams = 20.0,
+            yieldGrams = 49.3,
+            timeSeconds = 35.3,
+            temperatureC = 91.0,
+            grindSize = "17.0",
+            roastLevel = "Light",
+            language = AppLanguage.FRENCH
+        )
+        assertTrue(prompt.contains("Mode: Espresso"))
+        assertTrue(prompt.contains("Verified phase & physics diagnostics:"))
+        assertTrue(prompt.contains("ANOMALY:"))
+    }
 }
