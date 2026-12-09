@@ -4369,7 +4369,7 @@ internal fun AiShotAnalysisCard(
 ) {
     val strings = LocalStrings.current
     val titleText = when (strings.language) {
-        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse du tir"
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse de l'extraction"
         com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "曲线分析"
         else -> "Shot Analysis"
     }

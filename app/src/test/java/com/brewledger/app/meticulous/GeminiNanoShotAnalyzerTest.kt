@@ -64,6 +64,36 @@ class GeminiNanoShotAnalyzerTest {
     }
 
     @Test
+    fun detectsLowResistanceAndEndOfShotChannelingOnHighFlowShot() {
+        // Mirrors real Substance shot: 14s zero-pressure bloom, 8.5 bar ramp with 7.2 mL/s peak,
+        // brief dip to 6.0 mL/s, then sharp second channeling spike to 8.1 mL/s at end of shot
+        val samples = listOf(
+            ShotTelemetryPoint(t = 0.0, p = 0.0, f = 0.0, w = 0.0),
+            ShotTelemetryPoint(t = 6.0, p = 0.0, f = 1.4, w = 2.0),
+            ShotTelemetryPoint(t = 12.0, p = 0.0, f = 1.5, w = 7.0),
+            ShotTelemetryPoint(t = 14.5, p = 0.5, f = 1.6, w = 10.0),
+            ShotTelemetryPoint(t = 17.0, p = 8.0, f = 5.5, w = 18.0),
+            ShotTelemetryPoint(t = 19.5, p = 8.3, f = 7.2, w = 28.0),
+            ShotTelemetryPoint(t = 21.5, p = 8.4, f = 6.0, w = 36.0),
+            ShotTelemetryPoint(t = 23.5, p = 8.5, f = 8.1, w = 46.0),
+            ShotTelemetryPoint(t = 25.0, p = 2.0, f = 4.0, w = 49.1)
+        )
+        val diag = ShotCurveAnalysisParser.extractEspressoDiagnostics(samples, "Substance shot")
+        assertNotNull(diag)
+        assertTrue(diag!!.isLowResistanceTooCoarse)
+        assertTrue(diag.hasEndOfShotChanneling)
+        assertEquals(GrindVerdict.TOO_COARSE, diag.suggestedVerdict)
+
+        // Guardrail must override a hallucinated ON_TARGET verdict from Gemini Nano
+        val badModelOutput = """{"verdict":"ON_TARGET","summary":"Bien équilibré.","recommendation":"Gardez cette mouture.","grindDeltaSteps":0.0}"""
+        val guarded = ShotCurveAnalysisParser.parseResponse(badModelOutput, diag, AppLanguage.FRENCH)
+        assertNotNull(guarded)
+        assertEquals(GrindVerdict.TOO_COARSE, guarded!!.verdict)
+        assertTrue(guarded.summary.lowercase().contains("channeling"))
+        assertTrue(guarded.grindDeltaSteps!! < 0.0)
+    }
+
+    @Test
     fun adjustNextDialInTipAppliesAiGrindDeltaAndRecommendation() {
         val base = NextDialInTip(
             beanId = 7L,
