@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -386,11 +387,49 @@ fun BrewTrackerScreen(
         }
     }
 
-    val selectedDiagnosis = TasteDiagnosis.fromExtraction(state.extractionLevel)
-    var saveNextBrewReminder by remember(state.brewStep, selectedDiagnosis) {
-        mutableStateOf(selectedDiagnosis != TasteDiagnosis.BALANCED)
+    val shotAnalyzer = remember { com.brewledger.app.meticulous.GeminiNanoShotAnalyzer() }
+    DisposableEffect(shotAnalyzer) {
+        onDispose { shotAnalyzer.close() }
     }
-    val computedNextTip = remember(
+    var aiCurveAnalysis by remember { mutableStateOf<com.brewledger.app.meticulous.ShotCurveAnalysis?>(null) }
+    var isAnalyzingCurve by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.brewStep, state.pendingShotTelemetry?.samplesJson, strings.language) {
+        val telemetry = state.pendingShotTelemetry
+        if (state.brewStep != BrewStep.EVALUATION || telemetry == null || telemetry.samplesJson.length <= 2) {
+            aiCurveAnalysis = null
+            isAnalyzingCurve = false
+            return@LaunchedEffect
+        }
+        if (!shotAnalyzer.isAvailable()) {
+            aiCurveAnalysis = null
+            isAnalyzingCurve = false
+            return@LaunchedEffect
+        }
+        isAnalyzingCurve = true
+        aiCurveAnalysis = null
+        val result = shotAnalyzer.analyze(
+            telemetry = telemetry,
+            brewMode = state.brewMode,
+            doseGrams = state.doseGrams,
+            yieldGrams = state.yieldGrams,
+            timeSeconds = state.timeSeconds,
+            temperatureC = state.temperatureCelsius,
+            grindSize = state.grindSize,
+            roastLevel = selectedBean?.roastLevel,
+            language = strings.language
+        )
+        aiCurveAnalysis = result
+        isAnalyzingCurve = false
+    }
+
+    val selectedDiagnosis = TasteDiagnosis.fromExtraction(state.extractionLevel)
+    val hasAiAdjustment = aiCurveAnalysis != null &&
+        aiCurveAnalysis?.verdict != com.brewledger.app.meticulous.GrindVerdict.ON_TARGET
+    var saveNextBrewReminder by remember(state.brewStep, selectedDiagnosis, hasAiAdjustment) {
+        mutableStateOf(selectedDiagnosis != TasteDiagnosis.BALANCED || hasAiAdjustment)
+    }
+    val baseNextTip = remember(
         state.selectedBeanId,
         state.brewMode,
         selectedDiagnosis,
@@ -414,6 +453,15 @@ fun BrewTrackerScreen(
                 lang = strings.language
             )
         }
+    }
+    val computedNextTip = remember(baseNextTip, aiCurveAnalysis, state.selectedBeanId, state.brewMode, state.grindSize) {
+        com.brewledger.app.meticulous.ShotCurveAnalysisParser.adjustNextDialInTip(
+            baseTip = baseNextTip,
+            analysis = aiCurveAnalysis,
+            beanId = state.selectedBeanId,
+            mode = state.brewMode,
+            currentGrindSize = state.grindSize
+        )
     }
 
     val scrollState = rememberScrollState()
@@ -466,6 +514,8 @@ fun BrewTrackerScreen(
                     saveNextBrewReminder = saveNextBrewReminder,
                     onSaveNextBrewReminderChange = { saveNextBrewReminder = it },
                     computedNextTip = computedNextTip,
+                    aiCurveAnalysis = aiCurveAnalysis,
+                    isAnalyzingCurve = isAnalyzingCurve,
                     onClearPendingShotTelemetry = onClearPendingShotTelemetry,
                     callbacks = callbacks
                 )
@@ -526,7 +576,7 @@ fun BrewTrackerScreen(
                             }
                             Button(
                                 onClick = {
-                                    if (selectedDiagnosis == TasteDiagnosis.BALANCED) {
+                                    if (selectedDiagnosis == TasteDiagnosis.BALANCED && !hasAiAdjustment) {
                                         onSaveNextDialInTip(null)
                                     } else if (saveNextBrewReminder && computedNextTip != null) {
                                         onSaveNextDialInTip(computedNextTip)
@@ -1308,6 +1358,8 @@ private fun BrewEvaluationStepContent(
     saveNextBrewReminder: Boolean,
     onSaveNextBrewReminderChange: (Boolean) -> Unit,
     computedNextTip: NextDialInTip?,
+    aiCurveAnalysis: com.brewledger.app.meticulous.ShotCurveAnalysis? = null,
+    isAnalyzingCurve: Boolean = false,
     onClearPendingShotTelemetry: () -> Unit,
     callbacks: BrewTrackerCallbacks
 ) = with(callbacks) {
@@ -1381,6 +1433,14 @@ private fun BrewEvaluationStepContent(
             )
         }
 
+        // Automatic On-Device Gemini Nano Shot Curve Analysis (shown only when graph is present & Gemini Nano is available)
+        if (isAnalyzingCurve || aiCurveAnalysis != null) {
+            AiShotAnalysisCard(
+                analysis = aiCurveAnalysis,
+                isAnalyzing = isAnalyzingCurve
+            )
+        }
+
         // Substance Café Tasting Ritual Banner
         AnimatedVisibility(visible = state.showStirReminder) {
             Surface(
@@ -1422,6 +1482,8 @@ private fun BrewEvaluationStepContent(
         val activePrescription = remember(selectedDiagnosis, state.brewMode, strings.language) {
             DialInGuideData.prescription(selectedDiagnosis, state.brewMode, strings.language)
         }
+        val hasAiTip = aiCurveAnalysis != null &&
+            aiCurveAnalysis.verdict != com.brewledger.app.meticulous.GrindVerdict.ON_TARGET
 
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -1492,17 +1554,20 @@ private fun BrewEvaluationStepContent(
                     }
                 }
 
-                // Mode-Specific Substance Café Prescription Card
+                // Mode-Specific Substance Café Prescription Card (adjusted by Gemini Nano when available)
+                val showAdjustedTip = (selectedDiagnosis != TasteDiagnosis.BALANCED || hasAiTip) &&
+                    computedNextTip != null &&
+                    computedNextTip.summaryText.isNotBlank()
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selectedDiagnosis == TasteDiagnosis.BALANCED) {
+                    color = if (selectedDiagnosis == TasteDiagnosis.BALANCED && !hasAiTip) {
                         MaterialTheme.colorScheme.surfaceContainer
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (selectedDiagnosis == TasteDiagnosis.BALANCED) MaterialTheme.colorScheme.outlineVariant
+                        if (selectedDiagnosis == TasteDiagnosis.BALANCED && !hasAiTip) MaterialTheme.colorScheme.outlineVariant
                         else MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
                     )
                 ) {
@@ -1527,31 +1592,44 @@ private fun BrewEvaluationStepContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (computedNextTip != null && computedNextTip.summaryText.isNotBlank()) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        if (showAdjustedTip && computedNextTip != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (hasAiTip) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                                 Text(
                                     text = "→ ${computedNextTip.summaryText}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onSaveNextBrewReminderChange(!saveNextBrewReminder) },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = saveNextBrewReminder,
-                                        onCheckedChange = onSaveNextBrewReminderChange
-                                    )
-                                    Text(
-                                        text = strings.saveNextBrewReminderLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSaveNextBrewReminderChange(!saveNextBrewReminder) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = saveNextBrewReminder,
+                                    onCheckedChange = onSaveNextBrewReminderChange
+                                )
+                                Text(
+                                    text = strings.saveNextBrewReminderLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
                         }
                     }
@@ -4281,5 +4359,114 @@ private fun MeticulousFilterPourGuide(
             color = if (stepReached) DialedInGreen else MaterialTheme.colorScheme.secondary,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
+    }
+}
+
+@Composable
+private fun AiShotAnalysisCard(
+    analysis: com.brewledger.app.meticulous.ShotCurveAnalysis?,
+    isAnalyzing: Boolean
+) {
+    val strings = LocalStrings.current
+    val titleText = when (strings.language) {
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse du tir"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "曲线分析"
+        else -> "Shot Analysis"
+    }
+    val loadingText = when (strings.language) {
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse de la courbe en cours…"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "正在分析萃取曲线…"
+        else -> "Analyzing shot curve…"
+    }
+    val verdictColor = when (analysis?.verdict) {
+        com.brewledger.app.meticulous.GrindVerdict.ON_TARGET -> DialedInGreen
+        com.brewledger.app.meticulous.GrindVerdict.TOO_FINE,
+        com.brewledger.app.meticulous.GrindVerdict.TOO_COARSE,
+        com.brewledger.app.meticulous.GrindVerdict.CHANNELING -> ExtractionOverColor
+        else -> ExtractionUnderColor
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (analysis != null) verdictColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (analysis != null) verdictColor else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (isAnalyzing) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                } else if (analysis != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = verdictColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = analysis.verdict.localizedLabel(strings.language),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = verdictColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isAnalyzing) {
+                Text(
+                    text = loadingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (analysis != null) {
+                Text(
+                    text = analysis.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (analysis.recommendation.isNotBlank()) {
+                    Text(
+                        text = "→ ${analysis.recommendation}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = verdictColor
+                    )
+                }
+            }
+        }
     }
 }
