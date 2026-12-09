@@ -4363,7 +4363,7 @@ private fun MeticulousFilterPourGuide(
 }
 
 @Composable
-private fun AiShotAnalysisCard(
+internal fun AiShotAnalysisCard(
     analysis: com.brewledger.app.meticulous.ShotCurveAnalysis?,
     isAnalyzing: Boolean
 ) {

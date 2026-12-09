@@ -1491,6 +1491,48 @@ private fun BrewDetailSheet(
 
             if (telemetry != null) {
                 ShotGraphCard(telemetry = telemetry, isFilterBrew = isFilter)
+
+                val detailShotAnalyzer = remember { com.brewledger.app.meticulous.GeminiNanoShotAnalyzer() }
+                androidx.compose.runtime.DisposableEffect(detailShotAnalyzer) {
+                    onDispose { detailShotAnalyzer.close() }
+                }
+                var detailAiAnalysis by remember(brew.id, telemetry.samplesJson) {
+                    mutableStateOf<com.brewledger.app.meticulous.ShotCurveAnalysis?>(null)
+                }
+                var isAnalyzingDetail by remember(brew.id, telemetry.samplesJson) {
+                    mutableStateOf(false)
+                }
+                androidx.compose.runtime.LaunchedEffect(brew.id, telemetry.samplesJson, strings.language) {
+                    if (telemetry.samplesJson.length <= 2) {
+                        detailAiAnalysis = null
+                        isAnalyzingDetail = false
+                        return@LaunchedEffect
+                    }
+                    if (!detailShotAnalyzer.isAvailable()) {
+                        detailAiAnalysis = null
+                        isAnalyzingDetail = false
+                        return@LaunchedEffect
+                    }
+                    isAnalyzingDetail = true
+                    detailAiAnalysis = detailShotAnalyzer.analyze(
+                        telemetry = telemetry,
+                        brewMode = if (isFilter) BrewMode.FILTER else BrewMode.ESPRESSO,
+                        doseGrams = brew.doseGrams,
+                        yieldGrams = brew.yieldGrams,
+                        timeSeconds = brew.timeSeconds,
+                        temperatureC = brew.temperatureCelsius,
+                        grindSize = brew.grindSize,
+                        roastLevel = null,
+                        language = strings.language
+                    )
+                    isAnalyzingDetail = false
+                }
+                if (isAnalyzingDetail || detailAiAnalysis != null) {
+                    AiShotAnalysisCard(
+                        analysis = detailAiAnalysis,
+                        isAnalyzing = isAnalyzingDetail
+                    )
+                }
             }
 
             if (brew.doseGrams > 0.0 || brew.yieldGrams > 0.0) {
