@@ -243,15 +243,46 @@ class BrewTimerForegroundService : Service() {
 
                 events.forEach { event ->
                     app.alertEngine.dispatch(event, settings, language)
-                    if (event is BrewAlertEvent.FilterTargetReached ||
-                        event is BrewAlertEvent.EspressoTargetReached
-                    ) {
-                        postBrewCompleteNotification(
-                            notificationManager = notificationManager,
-                            mode = mode,
-                            beanName = beanName,
-                            language = language
-                        )
+                    when (event) {
+                        is BrewAlertEvent.FilterStageStart -> {
+                            postBrewStepNotification(
+                                notificationManager = notificationManager,
+                                title = formatFilterStepNotifTitle(event.step, schedule.size, language),
+                                body = formatFilterStepNotifBody(event.step, beanName, language),
+                                timeoutMs = 12_000L
+                            )
+                        }
+                        is BrewAlertEvent.EspressoBloomEnd -> {
+                            postBrewStepNotification(
+                                notificationManager = notificationManager,
+                                title = when (language) {
+                                    AppLanguage.FRENCH -> "Pré-infusion terminée"
+                                    AppLanguage.CHINESE -> "预浸泡完成"
+                                    AppLanguage.ENGLISH -> "Bloom complete"
+                                },
+                                body = buildString {
+                                    if (beanName.isNotBlank()) append("$beanName • ")
+                                    append(
+                                        when (language) {
+                                            AppLanguage.FRENCH -> "Extraction en cours"
+                                            AppLanguage.CHINESE -> "正在萃取"
+                                            AppLanguage.ENGLISH -> "Extracting"
+                                        }
+                                    )
+                                },
+                                timeoutMs = 8_000L
+                            )
+                        }
+                        is BrewAlertEvent.FilterTargetReached,
+                        is BrewAlertEvent.EspressoTargetReached -> {
+                            postBrewCompleteNotification(
+                                notificationManager = notificationManager,
+                                mode = mode,
+                                beanName = beanName,
+                                language = language
+                            )
+                        }
+                        else -> Unit
                     }
                 }
 
@@ -295,27 +326,7 @@ class BrewTimerForegroundService : Service() {
     }
 
     private fun ensureChannels() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        val ongoingChannel = NotificationChannel(
-            CHANNEL_ONGOING,
-            "Active Brew Timer",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Keeps the Cadence brew timer and stage alerts active in the background"
-            setShowBadge(false)
-        }
-
-        val completeChannel = NotificationChannel(
-            CHANNEL_COMPLETE,
-            "Brew Complete Alerts",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Notifies when your brew reaches target extraction time"
-        }
-
-        manager.createNotificationChannel(ongoingChannel)
-        manager.createNotificationChannel(completeChannel)
+        ensureChannelsStatic(this)
     }
 
     private fun buildOngoingNotification(
@@ -609,6 +620,64 @@ class BrewTimerForegroundService : Service() {
         runCatching { notificationManager.notify(NOTIF_ID_PREHEAT_READY, notification) }
     }
 
+    private fun postBrewStepNotification(
+        notificationManager: NotificationManager,
+        title: String,
+        body: String,
+        timeoutMs: Long
+    ) {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            REQ_STEP_TAP,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_STEP)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setTimeoutAfter(timeoutMs)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(openPending)
+            .build()
+        runCatching { notificationManager.notify(NOTIF_ID_STEP, notification) }
+    }
+
+    private fun formatFilterStepNotifTitle(step: PourStep, totalPours: Int, language: AppLanguage): String = when (language) {
+        AppLanguage.FRENCH -> if (step.number == 1) {
+            "Bloom • ${step.targetGrams}g"
+        } else {
+            "Versement ${step.number}/$totalPours • ${step.targetGrams}g"
+        }
+        AppLanguage.CHINESE -> if (step.number == 1) {
+            "闷蒸 • ${step.targetGrams}g"
+        } else {
+            "第 ${step.number}/$totalPours 段注水 • ${step.targetGrams}g"
+        }
+        AppLanguage.ENGLISH -> if (step.number == 1) {
+            "Bloom • ${step.targetGrams}g"
+        } else {
+            "Pour ${step.number}/$totalPours • ${step.targetGrams}g"
+        }
+    }
+
+    private fun formatFilterStepNotifBody(step: PourStep, beanName: String, language: AppLanguage): String = buildString {
+        if (beanName.isNotBlank()) append("$beanName • ")
+        append(
+            when (language) {
+                AppLanguage.FRENCH -> "Versez +${step.deltaGrams}g jusqu'à ${step.targetGrams}g"
+                AppLanguage.CHINESE -> "注水 +${step.deltaGrams}g 至 ${step.targetGrams}g"
+                AppLanguage.ENGLISH -> "Pour +${step.deltaGrams}g to ${step.targetGrams}g"
+            }
+        )
+    }
+
     companion object {
         const val EXTRA_FINISH_BREW = "com.brewledger.app.EXTRA_FINISH_BREW"
 
@@ -634,17 +703,110 @@ class BrewTimerForegroundService : Service() {
         private const val EXTRA_PREHEAT_READY = "extra_preheat_ready"
 
         private const val CHANNEL_ONGOING = "cadence_brew_timer_ongoing"
+        private const val CHANNEL_STEP = "cadence_brew_step_cues"
         private const val CHANNEL_COMPLETE = "cadence_brew_timer_complete"
         private const val NOTIF_ID_ONGOING = 4001
         private const val NOTIF_ID_COMPLETE = 4002
         private const val NOTIF_ID_PREHEAT = 4003
         private const val NOTIF_ID_PREHEAT_READY = 4004
+        private const val NOTIF_ID_STEP = 4005
         private const val REQ_OPEN_APP = 5001
         private const val REQ_FINISH_BREW = 5002
         private const val REQ_COMPLETE_TAP = 5003
         private const val REQ_PREHEAT_OPEN = 5004
         private const val REQ_PREHEAT_DISMISS = 5005
         private const val REQ_PREHEAT_READY_TAP = 5006
+        private const val REQ_STEP_TAP = 5007
+
+        private fun ensureChannelsStatic(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val ongoingChannel = NotificationChannel(
+                CHANNEL_ONGOING,
+                "Active Brew Timer",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps the Cadence brew timer and stage alerts active in the background"
+                setShowBadge(false)
+            }
+
+            val stepChannel = NotificationChannel(
+                CHANNEL_STEP,
+                "Brew Step Cues (Watch)",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Light vibrating notifications for each pour and bloom step so paired watches rumble"
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 140L)
+            }
+
+            val completeChannel = NotificationChannel(
+                CHANNEL_COMPLETE,
+                "Brew Complete Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifies when your brew is complete and ready to evaluate"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 180L, 90L, 220L)
+            }
+
+            manager.createNotificationChannel(ongoingChannel)
+            manager.createNotificationChannel(stepChannel)
+            manager.createNotificationChannel(completeChannel)
+        }
+
+        fun notifyBrewCompleted(
+            context: Context,
+            mode: BrewMode,
+            beanName: String,
+            summary: String,
+            language: AppLanguage
+        ) {
+            runCatching {
+                ensureChannelsStatic(context)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_ID_STEP)
+
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val openPending = PendingIntent.getActivity(
+                    context,
+                    REQ_COMPLETE_TAP,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val title = when (language) {
+                    AppLanguage.FRENCH -> if (mode == BrewMode.FILTER) "Filtre terminé ✓" else "Espresso terminé ✓"
+                    AppLanguage.CHINESE -> if (mode == BrewMode.FILTER) "手冲完成 ✓" else "意式萃取完成 ✓"
+                    AppLanguage.ENGLISH -> if (mode == BrewMode.FILTER) "Filter Brew Complete ✓" else "Espresso Complete ✓"
+                }
+                val body = buildString {
+                    if (beanName.isNotBlank()) append("$beanName • ")
+                    if (summary.isNotBlank()) append("$summary • ")
+                    append(
+                        when (language) {
+                            AppLanguage.FRENCH -> "Prêt à évaluer"
+                            AppLanguage.CHINESE -> "已跳转至评价页面"
+                            AppLanguage.ENGLISH -> "Ready to evaluate"
+                        }
+                    )
+                }
+                val notification = NotificationCompat.Builder(context, CHANNEL_COMPLETE)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(false)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setContentIntent(openPending)
+                    .build()
+                nm.notify(NOTIF_ID_COMPLETE, notification)
+            }
+        }
 
         fun start(
             context: Context,
@@ -686,7 +848,7 @@ class BrewTimerForegroundService : Service() {
             runCatching { context.startService(intent) }
             runCatching {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.cancel(NOTIF_ID_COMPLETE)
+                nm.cancel(NOTIF_ID_STEP)
             }
         }
 

@@ -959,14 +959,6 @@ private fun BrewExtractionStepContent(
             )
         }
 
-        state.pendingShotTelemetry?.let { pendingTelemetry ->
-            ShotGraphCard(
-                telemetry = pendingTelemetry,
-                isFilterBrew = isFilter,
-                onDismiss = onClearPendingShotTelemetry
-            )
-        }
-
         if (isFilter) {
             // === FILTER MODE (Pour-Over Timer, Core Params & Schedule) ===
             FilterPourTimerHeroCard(
@@ -975,7 +967,14 @@ private fun BrewExtractionStepContent(
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings,
                 onEditPourSchedule = onNavigateToPourSchedule,
-                onPrimaryAction = onPrimaryTimerAction,
+                onPrimaryAction = {
+                    if (isMeticulousConnected && !state.isTimerRunning && !filterAutoStartArmed) {
+                        onToggleFilterAutoStart()
+                    } else {
+                        if (filterAutoStartArmed) onToggleFilterAutoStart()
+                        onPrimaryTimerAction()
+                    }
+                },
                 onResetTimer = onResetTimer,
                 onUpdateTime = onUpdateTime,
                 onUpdateGrindSize = onUpdateGrindSize,
@@ -986,7 +985,8 @@ private fun BrewExtractionStepContent(
                 onUpdatePourCount = onUpdatePourCount,
                 onApplyRatio = onApplyRatio,
                 meticulousConnected = isMeticulousConnected,
-                meticulousLiveState = meticulousLiveState
+                meticulousLiveState = meticulousLiveState,
+                filterAutoStartArmed = filterAutoStartArmed
             )
         } else {
             // === ESPRESSO MODE ===
@@ -1013,6 +1013,12 @@ private fun BrewExtractionStepContent(
                 onReorder = onReorderShotProfiles
             )
 
+            val startableProfile = selectedProfile?.takeIf {
+                isMeticulousConnected &&
+                    meticulousLiveState.status != MeticulousConnectionStatus.EXTRACTING &&
+                    !meticulousShotPrepActive &&
+                    !it.meticulousProfileId.isNullOrBlank()
+            }
             ShotTimerHeroCard(
                 state = state,
                 targetBloomSec = if (state.isTimerRunning) targetBloomSecForRun else state.preInfusionSeconds,
@@ -1021,7 +1027,13 @@ private fun BrewExtractionStepContent(
                 meticulousShotPrepActive = meticulousShotPrepActive,
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings,
-                onPrimaryAction = onPrimaryTimerAction,
+                onPrimaryAction = {
+                    if (!state.isTimerRunning && startableProfile != null) {
+                        onPrepareMeticulousShot(startableProfile)
+                    } else {
+                        onPrimaryTimerAction()
+                    }
+                },
                 onStopTimer = onStopTimer,
                 onResetTimer = onResetTimer,
                 onUpdatePreInfusion = onUpdatePreInfusion,
@@ -1323,9 +1335,8 @@ private fun BrewEvaluationStepContent(
 
         // === STEP 2: EVALUATION ===
 
-        // Compact Brew Summary Card (with quick Edit tap back to Extraction)
+        // Non-editable Brew Parameters Reminder Card
         Card(
-            onClick = onGoToExtraction,
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -1336,43 +1347,19 @@ private fun BrewEvaluationStepContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = selectedBean?.let {
-                            com.brewledger.app.ui.i18n.BeanLocalizer.localizeCoffeeName(it.name, strings.language)
-                        } ?: com.brewledger.app.ui.i18n.BeanLocalizer.localizeCoffeeName(
-                            state.customCoffeeName,
-                            strings.language
-                        ).ifBlank { strings.brewSummaryTitle },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = strings.editLabel,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = strings.editLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                Text(
+                    text = selectedBean?.let {
+                        com.brewledger.app.ui.i18n.BeanLocalizer.localizeCoffeeName(it.name, strings.language)
+                    } ?: com.brewledger.app.ui.i18n.BeanLocalizer.localizeCoffeeName(
+                        state.customCoffeeName,
+                        strings.language
+                    ).ifBlank { strings.brewSummaryTitle },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 val timeDisplay = if (isFilter) BrewMath.formatMinSec(state.timeSeconds) else BrewMath.formatSeconds(state.timeSeconds)
                 val ratioDisplay = BrewMath.formatRatio(state.doseGrams, state.yieldGrams)
                 Text(
@@ -1381,6 +1368,15 @@ private fun BrewEvaluationStepContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        // Final Extraction / Pour-Over Graph (displayed on Evaluation screen)
+        state.pendingShotTelemetry?.let { pendingTelemetry ->
+            ShotGraphCard(
+                telemetry = pendingTelemetry,
+                isFilterBrew = isFilter,
+                onDismiss = onClearPendingShotTelemetry
+            )
         }
 
         // Substance Café Tasting Ritual Banner
@@ -2009,7 +2005,8 @@ private fun FilterPourTimerHeroCard(
     onUpdatePourCount: (Int) -> Unit,
     onApplyRatio: (Double) -> Unit,
     meticulousConnected: Boolean = false,
-    meticulousLiveState: MeticulousLiveState = MeticulousLiveState()
+    meticulousLiveState: MeticulousLiveState = MeticulousLiveState(),
+    filterAutoStartArmed: Boolean = false
 ) {
     val strings = LocalStrings.current
     val elapsedSec = state.timeSeconds
@@ -2167,16 +2164,26 @@ private fun FilterPourTimerHeroCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val startBrewLabel = when (strings.language) {
+                            com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Lancer"
+                            com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "开始冲煮"
+                            else -> "Start Brew"
+                        }
+                        val armedPourLabel = when (strings.language) {
+                            com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Prêt · Versez"
+                            com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "已就绪 · 注水开始"
+                            else -> "Ready · Pour"
+                        }
                         Button(
                             onClick = onPrimaryAction,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(vertical = 10.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (state.isTimerRunning) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.primary
+                                containerColor = when {
+                                    state.isTimerRunning -> MaterialTheme.colorScheme.tertiary
+                                    filterAutoStartArmed -> ExtractionUnderColor
+                                    else -> MaterialTheme.colorScheme.primary
                                 }
                             )
                         ) {
@@ -2186,7 +2193,14 @@ private fun FilterPourTimerHeroCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text(if (state.isTimerRunning) strings.finishBrew else strings.startTimer)
+                            Text(
+                                text = when {
+                                    state.isTimerRunning -> strings.finishBrew
+                                    filterAutoStartArmed -> armedPourLabel
+                                    else -> startBrewLabel
+                                },
+                                maxLines = 1
+                            )
                         }
 
                         FilledTonalIconButton(
@@ -2766,11 +2780,16 @@ private fun ShotTimerHeroCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
+                                val startBrewLabel = when (strings.language) {
+                                    com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Lancer"
+                                    com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "开始萃取"
+                                    else -> "Start Brew"
+                                }
                                 Text(
                                     text = when (state.timerPhase) {
                                         TimerPhase.PRE_INFUSION -> "1st Drop"
                                         TimerPhase.EXTRACTING -> strings.finishShot
-                                        else -> strings.startBloom
+                                        else -> startBrewLabel
                                     },
                                     maxLines = 1
                                 )
@@ -3827,56 +3846,23 @@ private fun MeticulousLiveStrip(
                 }
 
                 if (isFilterMode) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (filterAutoStartArmed) {
-                            ExtractionUnderColor.copy(alpha = 0.18f)
-                        } else if (isConnected && !isTimerRunning) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        border = if (filterAutoStartArmed) {
-                            BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.6f))
-                        } else {
-                            null
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = isConnected && !isTimerRunning, onClick = onToggleAutoStart)
-                    ) {
-                        Text(
-                            text = if (filterAutoStartArmed) strings.meticulousReadyForBrew else strings.meticulousAutoStart,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = when {
-                                filterAutoStartArmed -> ExtractionUnderColor
-                                isConnected && !isTimerRunning -> MaterialTheme.colorScheme.onSecondaryContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                } else {
-                    // Start Shot with selected Meticulous profile (Espresso mode)
-                    if (startableMeticulousProfile != null && !shotPrepActive) {
-                        FilledTonalIconButton(
-                            onClick = { onPrepareShot(startableMeticulousProfile) },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.size(34.dp)
+                    if (filterAutoStartArmed) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ExtractionUnderColor.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.6f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Start ${startableMeticulousProfile.name} on Meticulous",
-                                modifier = Modifier.size(20.dp)
+                            Text(
+                                text = strings.meticulousReadyForBrew,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ExtractionUnderColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
-
+                } else {
                     // Pull Last button without label (icon-only)
                     FilledTonalIconButton(
                         onClick = onPullLast,

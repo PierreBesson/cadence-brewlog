@@ -333,6 +333,18 @@ fun BrewLedgerApp(
             BrewTimerForegroundService.updatePhase(context, activeBrew.timerPhase)
         }
     }
+
+    LaunchedEffect(Unit) {
+        viewModel.brewCompletedEvents.collect { evt ->
+            BrewTimerForegroundService.notifyBrewCompleted(
+                context = context,
+                mode = evt.mode,
+                beanName = evt.beanName,
+                summary = evt.summary,
+                language = currentLanguage
+            )
+        }
+    }
     val ledgerState by viewModel.ledgerState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val syncConfig by viewModel.syncConfig.collectAsStateWithLifecycle()
@@ -1217,7 +1229,7 @@ fun BrewLedgerApp(
                         onUpdateNotes = viewModel::updateTastingNotes,
                         onUpdateTds = viewModel::updateTdsInput,
                         onPrimaryTimerAction = viewModel::primaryTimerAction,
-                        onStopTimer = viewModel::stopShotTimer,
+                        onStopTimer = { viewModel.stopShotTimer() },
                         onResetTimer = viewModel::resetShotTimer,
                         onDismissStirReminder = viewModel::dismissStirReminder,
                         onGoToEvaluation = viewModel::goToEvaluation,

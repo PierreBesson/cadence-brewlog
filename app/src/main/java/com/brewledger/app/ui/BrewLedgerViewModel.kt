@@ -52,9 +52,12 @@ import com.brewledger.app.sync.SyncWorkScheduler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -62,6 +65,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
+
+data class BrewCompletionNotification(
+    val mode: BrewMode,
+    val beanName: String,
+    val summary: String
+)
 
 enum class LedgerFilter {
     ALL, FAVORITES, DIALED_IN
@@ -360,6 +369,7 @@ class BrewLedgerViewModel(
                             filterScaleRecorder.reset()
                             _activeBrew.update { st ->
                                 st.copy(
+                                    brewStep = BrewStep.EVALUATION,
                                     timerPhase = TimerPhase.DONE,
                                     timeSeconds = autoStop.finalTimeSeconds,
                                     yieldGrams = if (autoStop.finalWaterGrams >= 10.0) autoStop.finalWaterGrams else st.yieldGrams,
@@ -368,6 +378,11 @@ class BrewLedgerViewModel(
                                     loadedFromLabel = "Meticulous Scale • ${BrewMath.formatGrams(autoStop.finalWaterGrams)}"
                                 )
                             }
+                            emitBrewCompleted(
+                                mode = BrewMode.FILTER,
+                                yieldGrams = autoStop.finalWaterGrams,
+                                timeSeconds = autoStop.finalTimeSeconds
+                            )
                             val stopPrefix = if (autoStop.reason == FilterScaleRecorder.AutoStopReason.DRAWDOWN_COMPLETE) {
                                 "Drawdown complete"
                             } else {
@@ -379,6 +394,28 @@ class BrewLedgerViewModel(
                 }
             }
         }
+    }
+
+    private val _brewCompletedEvents = MutableSharedFlow<BrewCompletionNotification>(extraBufferCapacity = 4)
+    val brewCompletedEvents: SharedFlow<BrewCompletionNotification> = _brewCompletedEvents.asSharedFlow()
+
+    private fun emitBrewCompleted(mode: BrewMode, yieldGrams: Double, timeSeconds: Double) {
+        val state = _activeBrew.value
+        val beanName = allBeans.value.firstOrNull { it.id == state.selectedBeanId }?.name
+            ?: state.customCoffeeName
+        val timeText = if (mode == BrewMode.FILTER) {
+            BrewMath.formatMinSec(timeSeconds)
+        } else {
+            BrewMath.formatSeconds(timeSeconds)
+        }
+        val summary = "${BrewMath.formatGrams(yieldGrams)} in $timeText"
+        _brewCompletedEvents.tryEmit(
+            BrewCompletionNotification(
+                mode = mode,
+                beanName = beanName,
+                summary = summary
+            )
+        )
     }
 
     fun consumeSnackbar() {
@@ -885,7 +922,7 @@ class BrewLedgerViewModel(
         }
     }
 
-    fun stopShotTimer() {
+    fun stopShotTimer(autoAdvanceToEvaluation: Boolean = true) {
         timerJob?.cancel()
         timerJob = null
         val current = _activeBrew.value
@@ -904,21 +941,30 @@ class BrewLedgerViewModel(
         } else {
             null
         }
+        val finalYield = if (filterResult != null && filterResult.finalWaterGrams >= 10.0) {
+            filterResult.finalWaterGrams
+        } else {
+            current.yieldGrams
+        }
         _activeBrew.update {
             it.copy(
+                brewStep = if (autoAdvanceToEvaluation) BrewStep.EVALUATION else it.brewStep,
                 timerPhase = TimerPhase.DONE,
                 showStirReminder = it.timeSeconds >= 5.0,
-                yieldGrams = if (filterResult != null && filterResult.finalWaterGrams >= 10.0) {
-                    filterResult.finalWaterGrams
-                } else {
-                    it.yieldGrams
-                },
+                yieldGrams = finalYield,
                 pendingShotTelemetry = filterResult?.telemetry ?: it.pendingShotTelemetry,
                 loadedFromLabel = if (filterResult != null) {
                     "Meticulous Scale • ${BrewMath.formatGrams(filterResult.finalWaterGrams)}"
                 } else {
                     it.loadedFromLabel
                 }
+            )
+        }
+        if (autoAdvanceToEvaluation && current.timeSeconds >= 3.0) {
+            emitBrewCompleted(
+                mode = current.brewMode,
+                yieldGrams = finalYield,
+                timeSeconds = current.timeSeconds
             )
         }
     }
@@ -957,7 +1003,7 @@ class BrewLedgerViewModel(
 
     fun goToEvaluation() {
         if (_activeBrew.value.isTimerRunning) {
-            stopShotTimer()
+            stopShotTimer(autoAdvanceToEvaluation = false)
         }
         _activeBrew.update {
             it.copy(
@@ -1641,6 +1687,18 @@ class BrewLedgerViewModel(
                     meticulousConfigStore?.update { it.copy(lastAutoFilledShotId = shotId) }
                 }
                 applyParsedShotToActiveBrew(parsed, sourceLabel = "Meticulous • ${parsed.profileName}")
+                _activeBrew.update {
+                    it.copy(
+                        brewStep = BrewStep.EVALUATION,
+                        timerPhase = TimerPhase.DONE,
+                        showStirReminder = parsed.timeSeconds >= 5.0
+                    )
+                }
+                emitBrewCompleted(
+                    mode = BrewMode.ESPRESSO,
+                    yieldGrams = parsed.yieldGrams,
+                    timeSeconds = parsed.timeSeconds
+                )
                 _snackbarMessage.value = "Auto-filled from Meticulous (${parsed.profileName} • ${BrewMath.formatGrams(parsed.yieldGrams)} in ${BrewMath.formatSeconds(parsed.timeSeconds)})"
                 return@launch
             }
