@@ -3,4 +3,7 @@
     <cache-path
         name="updates"
         path="updates/" />
+    <cache-path
+        name="bag_scans"
+        path="bag_scans/" />
 </paths>

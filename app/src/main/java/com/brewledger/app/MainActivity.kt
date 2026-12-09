@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
                         updateManager = app.updateManager,
                         alertEngine = app.alertEngine,
                         nextDialInPreferences = app.nextDialInPreferences,
+                        bagScanCoordinator = app.coffeeBagScanCoordinator,
                         finishBrewSignal = finishBrewSignal,
                         alertSettings = alertSettings,
                         onUpdateAlertSettings = { updated ->
@@ -225,6 +226,7 @@ fun BrewLedgerApp(
     updateManager: AppUpdateManager,
     alertEngine: BrewAlertEngine,
     nextDialInPreferences: NextDialInPreferences,
+    bagScanCoordinator: com.brewledger.app.scanner.CoffeeBagScanCoordinator,
     finishBrewSignal: StateFlow<Int>,
     alertSettings: AlertSettings,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
@@ -1267,6 +1269,7 @@ fun BrewLedgerApp(
                 equipment = equipment,
                 customPourSchedule = customPourSchedule,
                 scrollToPourScheduleTrigger = scrollToPourScheduleTrigger,
+                bagScanCoordinator = bagScanCoordinator,
                 onSavePourSchedule = { steps ->
                     onSavePourSchedule(steps)
                     coroutineScope.launch {

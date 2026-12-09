@@ -206,6 +206,10 @@ class BrewLedgerApplication : Application() {
         )
     }
 
+    val coffeeBagScanCoordinator: com.brewledger.app.scanner.CoffeeBagScanCoordinator by lazy {
+        com.brewledger.app.scanner.CoffeeBagScanCoordinator(this)
+    }
+
     val repository: BrewRepository by lazy {
         BrewRepository(
             beanDao = database.coffeeBeanDao(),

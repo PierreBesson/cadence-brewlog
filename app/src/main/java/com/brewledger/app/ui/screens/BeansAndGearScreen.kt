@@ -33,13 +33,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Inventory2
@@ -104,6 +108,9 @@ import com.brewledger.app.meticulous.DiscoveredMachine
 import com.brewledger.app.meticulous.MeticulousConfigState
 import com.brewledger.app.meticulous.MeticulousConnectionStatus
 import com.brewledger.app.meticulous.MeticulousLiveState
+import com.brewledger.app.scanner.BagScanEngine
+import com.brewledger.app.scanner.BagScanResult
+import com.brewledger.app.scanner.CoffeeBagScanCoordinator
 import com.brewledger.app.ui.components.FlavorTagIcon
 import com.brewledger.app.ui.components.PortafilterIcon
 import com.brewledger.app.ui.components.ProcessTagIcon
@@ -131,6 +138,7 @@ fun BeansAndGearScreen(
     equipment: EquipmentProfileEntity?,
     customPourSchedule: List<SavedPourStep>?,
     scrollToPourScheduleTrigger: Int,
+    bagScanCoordinator: CoffeeBagScanCoordinator? = null,
     onSavePourSchedule: (List<SavedPourStep>) -> Unit,
     onResetPourSchedule: () -> Unit,
     onBrewWithBean: (CoffeeBeanEntity) -> Unit,
@@ -166,6 +174,8 @@ fun BeansAndGearScreen(
     var activeTab by rememberSaveable { mutableStateOf(BeansViewTab.SHELF) }
     var editingBean by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
     var isCreatingNewBean by remember { mutableStateOf(false) }
+    var showBagScanner by remember { mutableStateOf(false) }
+    var pendingScanResult by remember { mutableStateOf<BagScanResult?>(null) }
     var beanToAddToShelf by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
 
     var editableSchedule by remember(customPourSchedule, strings.language) {
@@ -374,23 +384,45 @@ fun BeansAndGearScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                FilledTonalButton(
-                    onClick = {
-                        isCreatingNewBean = true
-                        editingBean = CoffeeBeanEntity(
-                            name = "",
-                            roastDateEpochMillis = System.currentTimeMillis(),
-                            isSubstanceCatalog = false,
-                            isOnShelf = true,
-                            remainingGrams = 250.0,
-                            bagWeightGrams = 250.0
-                        )
-                    },
-                    shape = RoundedCornerShape(14.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(strings.addBeanCta)
+                    if (bagScanCoordinator != null) {
+                        OutlinedButton(
+                            onClick = { showBagScanner = true },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DocumentScanner,
+                                contentDescription = strings.scanBagCta,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.scanBagCta, maxLines = 1)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            pendingScanResult = null
+                            isCreatingNewBean = true
+                            editingBean = CoffeeBeanEntity(
+                                name = "",
+                                roastDateEpochMillis = System.currentTimeMillis(),
+                                isSubstanceCatalog = false,
+                                isOnShelf = true,
+                                remainingGrams = 250.0,
+                                bagWeightGrams = 250.0
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.addBeanCta, maxLines = 1)
+                    }
                 }
             }
         }
@@ -1162,14 +1194,40 @@ fun BeansAndGearScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    if (showBagScanner && bagScanCoordinator != null) {
+        BagScannerSheet(
+            coordinator = bagScanCoordinator,
+            onDismiss = { showBagScanner = false },
+            onScanComplete = { result ->
+                showBagScanner = false
+                pendingScanResult = result
+                isCreatingNewBean = true
+                editingBean = result.draft.toCoffeeBeanEntity()
+            }
+        )
+    }
+
     editingBean?.let { beanToEdit ->
         BeanEditorSheet(
             initialBean = beanToEdit,
             isNew = isCreatingNewBean,
-            onDismiss = { editingBean = null },
+            scanResult = if (isCreatingNewBean) pendingScanResult else null,
+            onRequestBagScan = if (isCreatingNewBean && bagScanCoordinator != null) {
+                {
+                    editingBean = null
+                    showBagScanner = true
+                }
+            } else {
+                null
+            },
+            onDismiss = {
+                editingBean = null
+                pendingScanResult = null
+            },
             onSave = { updated ->
                 onSaveBean(updated, isCreatingNewBean)
                 editingBean = null
+                pendingScanResult = null
             },
             onDelete = if (!isCreatingNewBean) {
                 {
@@ -1635,6 +1693,8 @@ private fun BeanInfoPill(
 private fun BeanEditorSheet(
     initialBean: CoffeeBeanEntity,
     isNew: Boolean,
+    scanResult: BagScanResult? = null,
+    onRequestBagScan: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (CoffeeBeanEntity) -> Unit,
     onDelete: (() -> Unit)?,
@@ -1669,6 +1729,7 @@ private fun BeanEditorSheet(
         )
     }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showRawScanText by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1697,6 +1758,104 @@ private fun BeanEditorSheet(
                             contentDescription = strings.deleteLabel,
                             tint = MaterialTheme.colorScheme.error
                         )
+                    }
+                }
+            }
+
+            // Quick Bag Scan button when adding a new bean manually
+            if (isNew && onRequestBagScan != null && scanResult == null) {
+                FilledTonalButton(
+                    onClick = onRequestBagScan,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DocumentScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.scanBagTitle)
+                }
+            }
+
+            // Auto-filled scan banner + expandable raw OCR text preview
+            if (scanResult != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (scanResult.engine == BagScanEngine.GEMINI_NANO) {
+                                        strings.scanFilledWithGeminiNano
+                                    } else {
+                                        strings.scanFilledWithOcr
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (scanResult.combinedRawText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showRawScanText = !showRawScanText }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = strings.scanRawTextToggle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        imageVector = if (showRawScanText) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedVisibility(visible = showRawScanText && scanResult.combinedRawText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = scanResult.combinedRawText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
