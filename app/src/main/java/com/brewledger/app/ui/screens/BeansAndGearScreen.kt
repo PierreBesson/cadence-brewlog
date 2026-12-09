@@ -165,12 +165,12 @@ fun BeansAndGearScreen(
     onPickMeticulousShotFile: () -> Unit = {},
     isDarkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
+    showSection: Int = 0, // 0 = Beans, 1 = Gear & Setup
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    var topSection by rememberSaveable { mutableStateOf(0) } // 0 = Beans, 1 = Gear & Setup
     var activeTab by rememberSaveable { mutableStateOf(BeansViewTab.SHELF) }
     var editingBean by remember { mutableStateOf<CoffeeBeanEntity?>(null) }
     var isCreatingNewBean by remember { mutableStateOf(false) }
@@ -305,8 +305,7 @@ fun BeansAndGearScreen(
         dialedInOnly
 
     LaunchedEffect(scrollToPourScheduleTrigger) {
-        if (scrollToPourScheduleTrigger > 0) {
-            topSection = 1
+        if (scrollToPourScheduleTrigger > 0 && showSection == 1) {
             kotlinx.coroutines.delay(80)
             val totalItems = listState.layoutInfo.totalItemsCount
             if (totalItems > 0) {
@@ -321,55 +320,7 @@ fun BeansAndGearScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top-level Sub-Tab Switcher: Beans | Gear & Setup
-        item(key = "top-section-switcher") {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        0 to strings.subTabBeans,
-                        1 to strings.subTabGearAndSetup
-                    ).forEach { (idx, label) ->
-                        val selected = topSection == idx
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else androidx.compose.ui.graphics.Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { topSection = idx }
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (topSection == 0) {
+        if (showSection == 0) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

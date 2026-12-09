@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -123,7 +124,7 @@ enum class BrewTab(val label: String, val icon: ImageVector) {
     BREW("Brew", Icons.Filled.Timer),
     LEDGER("Log", Icons.Filled.History),
     BEANS("Beans", com.brewledger.app.ui.components.CoffeeBeansIcon),
-    GUIDE("Guide", Icons.AutoMirrored.Filled.MenuBook)
+    GUIDE("Settings", androidx.compose.material.icons.Icons.Filled.Settings)
 }
 
 class MainActivity : ComponentActivity() {
@@ -241,6 +242,7 @@ fun BrewLedgerApp(
 ) {
     val strings = LocalStrings.current
     var selectedTab by rememberSaveable { mutableStateOf(BrewTab.BREW) }
+    var settingsSubTab by rememberSaveable { mutableStateOf(0) } // 0 = Gear & Setup, 1 = Guide
     var scrollToPourScheduleTrigger by remember { mutableStateOf(0) }
     var tipVersion by remember { mutableStateOf(0) }
     var showSyncSheet by rememberSaveable { mutableStateOf(false) }
@@ -1041,12 +1043,17 @@ fun BrewLedgerApp(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        val settingsTitle = when (strings.language) {
+                            AppLanguage.FRENCH -> "Réglages"
+                            AppLanguage.CHINESE -> "设置"
+                            else -> "Settings"
+                        }
                         Text(
                             text = when (selectedTab) {
                                 BrewTab.BREW -> "Cadence"
                                 BrewTab.LEDGER -> strings.titlePastBrews
-                                BrewTab.BEANS -> strings.titleBeansAndGear
-                                BrewTab.GUIDE -> strings.titleDialInGuide
+                                BrewTab.BEANS -> strings.tabBeans
+                                BrewTab.GUIDE -> settingsTitle
                             },
                             style = MaterialTheme.typography.titleLarge
                         )
@@ -1117,11 +1124,16 @@ fun BrewLedgerApp(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 BrewTab.entries.forEach { tab ->
+                    val settingsNavLabel = when (strings.language) {
+                        AppLanguage.FRENCH -> "Réglages"
+                        AppLanguage.CHINESE -> "设置"
+                        else -> "Settings"
+                    }
                     val tabLabel = when (tab) {
                         BrewTab.BREW -> strings.tabBrew
                         BrewTab.LEDGER -> strings.tabLog
                         BrewTab.BEANS -> strings.tabBeans
-                        BrewTab.GUIDE -> strings.tabGuide
+                        BrewTab.GUIDE -> settingsNavLabel
                     }
                     NavigationBarItem(
                         selected = selectedTab == tab,
@@ -1195,8 +1207,9 @@ fun BrewLedgerApp(
                             tipVersion += 1
                         },
                         onNavigateToPourSchedule = {
+                            settingsSubTab = 0
                             scrollToPourScheduleTrigger += 1
-                            selectedTab = BrewTab.BEANS
+                            selectedTab = BrewTab.GUIDE
                         },
                         onSelectBean = { bean -> viewModel.selectBeanForBrewing(bean) },
                         onNavigateToBeans = { selectedTab = BrewTab.BEANS },
@@ -1280,7 +1293,7 @@ fun BrewLedgerApp(
                 brews = allBrews,
                 equipment = equipment,
                 customPourSchedule = customPourSchedule,
-                scrollToPourScheduleTrigger = scrollToPourScheduleTrigger,
+                scrollToPourScheduleTrigger = 0,
                 bagScanCoordinator = bagScanCoordinator,
                 onSavePourSchedule = { steps ->
                     onSavePourSchedule(steps)
@@ -1323,19 +1336,128 @@ fun BrewLedgerApp(
                 },
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
+                showSection = 0,
                 modifier = Modifier.padding(innerPadding)
             )
 
-            BrewTab.GUIDE -> BaristaGuideScreen(
-                currentLanguage = currentLanguage,
-                onSelectLanguage = onSelectLanguage,
-                currentVersionName = BuildConfig.VERSION_NAME,
-                updateState = updateState,
-                onCheckForUpdates = { checkForUpdates(silent = false) },
-                onOpenUpdateDialog = { showUpdateDialog = true },
-                onOpenBackupSheet = { showSyncSheet = true },
-                modifier = Modifier.padding(innerPadding)
-            )
+            BrewTab.GUIDE -> Column(
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .fillMaxWidth()
+            ) {
+                // Settings sub-tab switcher: Gear & Setup | Guide
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            0 to strings.subTabGearAndSetup,
+                            1 to strings.tabGuide
+                        ).forEach { (idx, label) ->
+                            val selected = settingsSubTab == idx
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { settingsSubTab = idx }
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (settingsSubTab == 0) {
+                    BeansAndGearScreen(
+                        beans = allBeans,
+                        brews = allBrews,
+                        equipment = equipment,
+                        customPourSchedule = customPourSchedule,
+                        scrollToPourScheduleTrigger = scrollToPourScheduleTrigger,
+                        bagScanCoordinator = bagScanCoordinator,
+                        onSavePourSchedule = { steps ->
+                            onSavePourSchedule(steps)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(strings.scheduleSavedMsg)
+                            }
+                        },
+                        onResetPourSchedule = {
+                            onResetPourSchedule()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(strings.scheduleSavedMsg)
+                            }
+                        },
+                        onBrewWithBean = { bean ->
+                            viewModel.selectBeanForBrewing(bean, autoLoadRecipe = true)
+                            selectedTab = BrewTab.BREW
+                        },
+                        onSaveBean = viewModel::saveBean,
+                        onDeleteBean = viewModel::deleteBean,
+                        onAddBeanToShelf = viewModel::addBeanToShelf,
+                        onRemoveBeanFromShelf = viewModel::removeBeanFromShelf,
+                        onUpdateBeanRemainingGrams = viewModel::updateBeanRemainingGrams,
+                        onSaveEquipment = viewModel::saveEquipment,
+                        meticulousConfig = meticulousConfig,
+                        meticulousLiveState = meticulousLiveState,
+                        discoveredMachines = discoveredMachines,
+                        isScanningMachines = isScanningMachines,
+                        isLoadingMeticulous = isLoadingMeticulous,
+                        meticulousTestMessage = meticulousTestMessage,
+                        onToggleMeticulousEnabled = viewModel::setMeticulousEnabled,
+                        onToggleMeticulousAutoFill = viewModel::setMeticulousAutoFill,
+                        onSaveMeticulousUrl = viewModel::setMeticulousBaseUrl,
+                        onTestMeticulousConnection = viewModel::testMeticulousConnection,
+                        onStartMeticulousScan = viewModel::startMeticulousDiscovery,
+                        onStopMeticulousScan = viewModel::stopMeticulousDiscovery,
+                        onSyncMeticulousProfiles = viewModel::syncProfilesFromMeticulous,
+                        onOpenMeticulousImport = { showMeticulousImportSheet = true },
+                        onPickMeticulousShotFile = {
+                            shotFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = onToggleTheme,
+                        showSection = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    BaristaGuideScreen(
+                        currentLanguage = currentLanguage,
+                        onSelectLanguage = onSelectLanguage,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        updateState = updateState,
+                        onCheckForUpdates = { checkForUpdates(silent = false) },
+                        onOpenUpdateDialog = { showUpdateDialog = true },
+                        onOpenBackupSheet = { showSyncSheet = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
     }
 }
