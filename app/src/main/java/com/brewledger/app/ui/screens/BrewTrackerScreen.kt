@@ -3767,8 +3767,8 @@ private fun MeticulousLiveStrip(
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     colors = if (autoBrewArmed) {
                                         ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = ExtractionUnderColor.copy(alpha = 0.22f),
-                                            contentColor = ExtractionUnderColor
+                                            containerColor = DialedInGreen,
+                                            contentColor = Color.White
                                         )
                                     } else {
                                         ButtonDefaults.filledTonalButtonColors(
@@ -3779,8 +3779,16 @@ private fun MeticulousLiveStrip(
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.height(34.dp)
                                 ) {
+                                    if (autoBrewArmed) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     Text(
-                                        text = if (autoBrewArmed) "AutoBrew ✓" else "AutoBrew",
+                                        text = if (autoBrewArmed) strings.meticulousAutoBrewArmed else strings.meticulousAutoBrew,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -3808,28 +3816,52 @@ private fun MeticulousLiveStrip(
             }
 
             if (showAutoBrewDialog) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { showAutoBrewDialog = false },
-                    title = { Text("AutoBrew Armed") },
-                    text = {
-                        Text("Extraction will start automatically as soon as the Meticulous finishes heating and is ready. Make sure your portafilter and cup are in place.")
-                    },
-                    confirmButton = {
-                        androidx.compose.material3.TextButton(onClick = { showAutoBrewDialog = false }) {
-                            Text("OK")
-                        }
-                    },
-                    dismissButton = {
-                        androidx.compose.material3.TextButton(
-                            onClick = {
-                                autoBrewArmed = false
-                                showAutoBrewDialog = false
-                            }
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(3000)
+                    showAutoBrewDialog = false
+                }
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showAutoBrewDialog = false }
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.5.dp, DialedInGreen),
+                        tonalElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showAutoBrewDialog = false }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Cancel")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = DialedInGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.meticulousAutoBrewPopupTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DialedInGreen
+                                )
+                            }
+                            Text(
+                                text = strings.meticulousAutoBrewPopupBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
-                )
+                }
             }
 
             // Espresso Two-Way Profile Sync: warn when machine's loaded profile differs from selected Cadence profile
@@ -3877,19 +3909,20 @@ private fun MeticulousLiveStrip(
                                 )
                             }
                         } else if (startableMeticulousProfile != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onPrepareShot(startableMeticulousProfile) }
+                            FilledTonalButton(
+                                onClick = { onPrepareShot(startableMeticulousProfile) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(34.dp)
                             ) {
                                 Text(
-                                    text = "Load",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    text = strings.meticulousStartAction,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
