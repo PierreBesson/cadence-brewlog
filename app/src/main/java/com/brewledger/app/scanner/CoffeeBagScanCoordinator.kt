@@ -24,47 +24,56 @@ class CoffeeBagScanCoordinator(
         frontUri: Uri?,
         backUri: Uri?,
         onStageChanged: (BagScanStage) -> Unit = {}
+    ): BagScanResult = scanBagImages(
+        imageUris = listOfNotNull(frontUri, backUri),
+        onStageChanged = onStageChanged
+    )
+
+    suspend fun scanBagImages(
+        imageUris: List<Uri>,
+        onStageChanged: (BagScanStage) -> Unit = {}
     ): BagScanResult = withContext(Dispatchers.Default) {
         onStageChanged(BagScanStage.READING_LABELS)
 
-        val frontBitmap = frontUri?.let {
-            withContext(Dispatchers.IO) { BagImageLoader.decodeScaledBitmap(context, it, MAX_OCR_IMAGE_PX) }
-        }
-        val backBitmap = backUri?.let {
-            withContext(Dispatchers.IO) { BagImageLoader.decodeScaledBitmap(context, it, MAX_OCR_IMAGE_PX) }
+        val bitmaps = imageUris.mapNotNull { uri ->
+            withContext(Dispatchers.IO) { BagImageLoader.decodeScaledBitmap(context, uri, MAX_OCR_IMAGE_PX) }
         }
 
         try {
-            val frontDeferred = async {
-                frontBitmap?.let { textRecognizer.recognize(it, BagSide.FRONT) }
-            }
-            val backDeferred = async {
-                backBitmap?.let { textRecognizer.recognize(it, BagSide.BACK) }
-            }
-            val frontPage = frontDeferred.await()
-            val backPage = backDeferred.await()
+            val pages = bitmaps.mapIndexed { idx, bmp ->
+                async {
+                    val side = if (idx == 0) BagSide.FRONT else BagSide.BACK
+                    textRecognizer.recognize(bmp, side)
+                }
+            }.map { it.await() }
 
-            val rawFront = frontPage?.fullText.orEmpty()
-            val rawBack = backPage?.fullText.orEmpty()
-            val combinedTranscript = buildString {
-                if (rawFront.isNotBlank()) {
-                    appendLine("FRONT:")
-                    appendLine(rawFront)
-                }
-                if (rawBack.isNotBlank()) {
-                    appendLine("BACK:")
-                    appendLine(rawBack)
-                }
-            }.trim()
+            val firstPage = pages.firstOrNull()
+            val extraPages = pages.drop(1)
+            val mergedExtraPage = if (extraPages.isEmpty()) {
+                null
+            } else {
+                OcrPage(
+                    side = BagSide.BACK,
+                    fullText = extraPages.map { it.fullText }.filter { it.isNotBlank() }.joinToString("\n"),
+                    lines = extraPages.flatMap { it.lines },
+                    imageHeight = extraPages.maxOfOrNull { it.imageHeight } ?: 0
+                )
+            }
+
+            val rawFirst = firstPage?.fullText.orEmpty()
+            val rawRest = mergedExtraPage?.fullText.orEmpty()
+            val combinedTranscript = pages.mapIndexedNotNull { idx, page ->
+                page.fullText.takeIf { it.isNotBlank() }?.let { "IMAGE ${idx + 1}:\n$it" }
+            }.joinToString("\n\n").trim()
 
             onStageChanged(BagScanStage.PARSING_PROFILE)
-            val ocrDraft = CoffeeBagTextParser.parse(frontPage, backPage)
+            val ocrDraft = CoffeeBagTextParser.parse(firstPage, mergedExtraPage)
 
             val aiDraft = if (geminiNanoAnalyzer.isAvailable()) {
                 onStageChanged(BagScanStage.ANALYZING_AI)
                 geminiNanoAnalyzer.analyze(
-                    frontBitmap = frontBitmap,
-                    backBitmap = backBitmap,
+                    frontBitmap = bitmaps.getOrNull(0),
+                    backBitmap = bitmaps.getOrNull(1),
                     rawOcrTranscript = combinedTranscript
                 )
             } else {
@@ -85,12 +94,11 @@ class CoffeeBagScanCoordinator(
             BagScanResult(
                 draft = finalDraft,
                 engine = engine,
-                rawFrontText = rawFront,
-                rawBackText = rawBack
+                rawFrontText = rawFirst,
+                rawBackText = rawRest
             )
         } finally {
-            frontBitmap?.recycle()
-            backBitmap?.recycle()
+            bitmaps.forEach { it.recycle() }
         }
     }
 

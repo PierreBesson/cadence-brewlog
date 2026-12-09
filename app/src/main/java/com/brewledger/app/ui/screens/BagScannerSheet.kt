@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,85 +105,74 @@ fun BagScannerSheet(
     val coroutineScope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var frontUri by remember { mutableStateOf<Uri?>(null) }
-    var backUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCaptureSide by remember { mutableStateOf<BagSide?>(null) }
+    var imageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingGallerySide by remember { mutableStateOf<BagSide?>(null) }
-
-    var frontPreview by remember { mutableStateOf<Bitmap?>(null) }
-    var backPreview by remember { mutableStateOf<Bitmap?>(null) }
+    var previews by remember { mutableStateOf<Map<Uri, Bitmap>>(emptyMap()) }
 
     var isScanning by remember { mutableStateOf(false) }
     var scanStage by remember { mutableStateOf(BagScanStage.IDLE) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(frontUri) {
-        val prev = frontPreview
-        frontPreview = frontUri?.let { uri ->
-            withContext(Dispatchers.IO) { BagImageLoader.decodeScaledBitmap(context, uri, 640) }
+    LaunchedEffect(imageUris) {
+        val currentSet = imageUris.toSet()
+        // Recycle removed bitmaps
+        val removed = previews.filterKeys { it !in currentSet }
+        removed.values.forEach { it.recycle() }
+        val kept = previews.filterKeys { it in currentSet }.toMutableMap()
+        // Decode newly added URIs
+        imageUris.forEach { uri ->
+            if (uri !in kept) {
+                val bmp = withContext(Dispatchers.IO) {
+                    BagImageLoader.decodeScaledBitmap(context, uri, 640)
+                }
+                if (bmp != null) kept[uri] = bmp
+            }
         }
-        if (prev != null && prev !== frontPreview) prev.recycle()
-    }
-
-    LaunchedEffect(backUri) {
-        val prev = backPreview
-        backPreview = backUri?.let { uri ->
-            withContext(Dispatchers.IO) { BagImageLoader.decodeScaledBitmap(context, uri, 640) }
-        }
-        if (prev != null && prev !== backPreview) prev.recycle()
+        previews = kept
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            frontPreview?.recycle()
-            backPreview?.recycle()
+            previews.values.forEach { it.recycle() }
         }
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val side = pendingCaptureSide
         val uri = pendingCaptureUri
-        if (success && side != null && uri != null) {
+        if (success && uri != null) {
             errorMessage = null
-            if (side == BagSide.FRONT) frontUri = uri else backUri = uri
+            imageUris = (imageUris + uri).distinct()
         }
-        pendingCaptureSide = null
         pendingCaptureUri = null
     }
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        val side = pendingGallerySide
-        if (uri != null && side != null) {
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             errorMessage = null
-            if (side == BagSide.FRONT) frontUri = uri else backUri = uri
+            imageUris = (imageUris + uris).distinct()
         }
-        pendingGallerySide = null
     }
 
-    fun launchCamera(side: BagSide) {
-        val uri = runCatching { BagImageLoader.createTempCaptureUri(context, side) }.getOrNull()
+    fun launchCamera() {
+        val uri = runCatching { BagImageLoader.createTempCaptureUri(context, BagSide.FRONT) }.getOrNull()
         if (uri == null) {
             Toast.makeText(context, "Unable to open camera", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingCaptureSide = side
         pendingCaptureUri = uri
         runCatching {
             takePictureLauncher.launch(uri)
         }.onFailure {
-            pendingCaptureSide = null
             pendingCaptureUri = null
             Toast.makeText(context, "Camera not available on this device", Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun launchGallery(side: BagSide) {
-        pendingGallerySide = side
+    fun launchGallery() {
         galleryPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
@@ -251,39 +241,109 @@ fun BagScannerSheet(
                 }
             }
 
-            // Front & Back Capture Slots
+            // Add Photos Controls (Camera + Multi-pick Gallery, no recto/verso distinction)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BagPhotoSlotCard(
-                    title = strings.bagFrontLabel,
-                    subtitle = null,
-                    bitmap = frontPreview,
-                    isScanning = isScanning && frontPreview != null,
-                    phaseOffset = 0f,
+                FilledTonalButton(
+                    onClick = { launchCamera() },
                     enabled = !isScanning,
-                    cameraLabel = strings.takePhotoCta,
-                    galleryLabel = strings.pickGalleryCta,
-                    onCameraClick = { launchCamera(BagSide.FRONT) },
-                    onGalleryClick = { launchGallery(BagSide.FRONT) },
-                    onClearClick = { frontUri = null },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
-                )
-                BagPhotoSlotCard(
-                    title = strings.bagBackLabel,
-                    subtitle = strings.bagBackOptionalHint,
-                    bitmap = backPreview,
-                    isScanning = isScanning && backPreview != null,
-                    phaseOffset = 0.35f,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CameraAlt,
+                        contentDescription = strings.takePhotoCta,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.takePhotoCta, maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = { launchGallery() },
                     enabled = !isScanning,
-                    cameraLabel = strings.takePhotoCta,
-                    galleryLabel = strings.pickGalleryCta,
-                    onCameraClick = { launchCamera(BagSide.BACK) },
-                    onGalleryClick = { launchGallery(BagSide.BACK) },
-                    onClearClick = { backUri = null },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PhotoLibrary,
+                        contentDescription = strings.pickGalleryCta,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.pickGalleryCta, maxLines = 1)
+                }
+            }
+
+            // Uploaded Photos Strip — hidden when empty (no placeholder that looks like an upload button)
+            if (imageUris.isNotEmpty()) {
+                val accentColor = MaterialTheme.colorScheme.primary
+                val secondaryColor = MaterialTheme.colorScheme.secondary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    imageUris.forEachIndexed { idx, uri ->
+                        val bmp = previews[uri]
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (isScanning) 1.5.dp else 1.dp,
+                                color = if (isScanning) accentColor else DialedInGreen.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier
+                                .width(116.dp)
+                                .aspectRatio(0.78f)
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Photo ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (isScanning) {
+                                    BagScanLaserOverlay(
+                                        accentColor = accentColor,
+                                        glowColor = secondaryColor,
+                                        phaseOffset = (idx * 0.25f) % 1f,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(26.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { imageUris = imageUris.filterNot { it == uri } },
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Remove photo",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Animated Scanning Status Banner
@@ -335,16 +395,15 @@ fun BagScannerSheet(
                 }
                 Button(
                     onClick = {
-                        if (frontUri == null && backUri == null) return@Button
+                        if (imageUris.isEmpty()) return@Button
                         errorMessage = null
                         isScanning = true
                         scanStage = BagScanStage.READING_LABELS
                         coroutineScope.launch {
                             val startMs = System.currentTimeMillis()
                             val result = runCatching {
-                                coordinator.scanBag(
-                                    frontUri = frontUri,
-                                    backUri = backUri,
+                                coordinator.scanBagImages(
+                                    imageUris = imageUris,
                                     onStageChanged = { stage -> scanStage = stage }
                                 )
                             }
@@ -370,7 +429,7 @@ fun BagScannerSheet(
                             }
                         }
                     },
-                    enabled = !isScanning && (frontUri != null || backUri != null),
+                    enabled = !isScanning && imageUris.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1.3f)
                 ) {

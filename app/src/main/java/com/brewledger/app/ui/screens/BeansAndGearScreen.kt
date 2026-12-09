@@ -388,21 +388,6 @@ fun BeansAndGearScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (bagScanCoordinator != null) {
-                        OutlinedButton(
-                            onClick = { showBagScanner = true },
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DocumentScanner,
-                                contentDescription = strings.scanBagCta,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.scanBagCta, maxLines = 1)
-                        }
-                    }
                     FilledTonalButton(
                         onClick = {
                             pendingScanResult = null
@@ -1549,7 +1534,7 @@ private fun BeanLedgerCard(
                 )
                 BeanInfoPill(strings.roastLevelLabel(roast))
                 if (localized.variety.isNotBlank()) BeanInfoPill(localized.variety)
-                BeanInfoPill("$shotCount ${if (shotCount == 1) strings.brewSingular else strings.brewPlural}")
+                BeanInfoPill("☕ $shotCount")
             }
 
             if (localized.tastingNotes.isNotBlank()) {
