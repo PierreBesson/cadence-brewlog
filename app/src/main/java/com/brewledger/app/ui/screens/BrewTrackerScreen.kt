@@ -1016,6 +1016,9 @@ private fun BrewExtractionStepContent(
             ShotTimerHeroCard(
                 state = state,
                 targetBloomSec = if (state.isTimerRunning) targetBloomSecForRun else state.preInfusionSeconds,
+                isMeticulousEnabled = meticulousConfig.isEnabled,
+                meticulousLiveState = meticulousLiveState,
+                meticulousShotPrepActive = meticulousShotPrepActive,
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings,
                 onPrimaryAction = onPrimaryTimerAction,
@@ -2403,6 +2406,9 @@ private fun SensoryRatingRowWithHint(
 private fun ShotTimerHeroCard(
     state: ActiveBrewState,
     targetBloomSec: Double,
+    isMeticulousEnabled: Boolean,
+    meticulousLiveState: MeticulousLiveState,
+    meticulousShotPrepActive: Boolean,
     alertSettings: AlertSettings,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
     onPrimaryAction: () -> Unit,
@@ -2419,14 +2425,114 @@ private fun ShotTimerHeroCard(
 ) {
     val strings = LocalStrings.current
     val ringTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val inTargetWindow = state.timeSeconds in state.targetMinSec..state.targetMaxSec
+
+    val isMeticulousExtracting = meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
+    val isMeticulousConnected = meticulousLiveState.status == MeticulousConnectionStatus.CONNECTED || isMeticulousExtracting
+    val machineStateLower = meticulousLiveState.machineState.lowercase(Locale.ROOT)
+    val stageNameLower = meticulousLiveState.stageName.lowercase(Locale.ROOT)
+    val effectiveTargetTempC = meticulousLiveState.targetTempC ?: state.temperatureCelsius
+    val isMeticulousHeating = isMeticulousConnected && !isMeticulousExtracting && (
+        machineStateLower.contains("heat") ||
+            machineStateLower.contains("preheat") ||
+            machineStateLower.contains("warm") ||
+            stageNameLower.contains("heat") ||
+            stageNameLower.contains("preheat") ||
+            stageNameLower.contains("warm") ||
+            (meticulousShotPrepActive && effectiveTargetTempC > 0.0 &&
+                meticulousLiveState.temperatureC > 1.0 &&
+                meticulousLiveState.temperatureC < effectiveTargetTempC - 1.5)
+        )
+    val isMeticulousReady = isMeticulousConnected && !isMeticulousExtracting && !isMeticulousHeating && (
+        stageNameLower.contains("click to start") ||
+            stageNameLower.contains("ready") ||
+            machineStateLower.contains("click to start") ||
+            machineStateLower.contains("ready") ||
+            (meticulousShotPrepActive && meticulousLiveState.temperatureC > 1.0)
+        )
+    val isMeticulousBlooming = isMeticulousExtracting && (
+        stageNameLower.contains("bloom") ||
+            stageNameLower.contains("pre") ||
+            stageNameLower.contains("infus") ||
+            stageNameLower.contains("soak") ||
+            stageNameLower.contains("wet") ||
+            (targetBloomSec > 0.0 &&
+                meticulousLiveState.elapsedSeconds <= targetBloomSec &&
+                meticulousLiveState.weightGrams < 1.5)
+        )
+
+    val displayTimeSeconds = if (isMeticulousExtracting) {
+        meticulousLiveState.elapsedSeconds
+    } else {
+        state.timeSeconds
+    }
+    val displayYieldGrams = if (isMeticulousExtracting && meticulousLiveState.weightGrams > 0.1) {
+        meticulousLiveState.weightGrams
+    } else {
+        state.yieldGrams
+    }
+    val inTargetWindow = displayTimeSeconds in state.targetMinSec..state.targetMaxSec
+
     val ringProgressColor = when {
+        isMeticulousHeating -> ExtractionUnderColor
+        isMeticulousReady -> DialedInGreen
+        isMeticulousBlooming -> MaterialTheme.colorScheme.tertiary
+        isMeticulousExtracting && inTargetWindow -> DialedInGreen
+        isMeticulousExtracting -> MaterialTheme.colorScheme.secondary
         state.timerPhase == TimerPhase.PRE_INFUSION -> MaterialTheme.colorScheme.tertiary
         inTargetWindow -> DialedInGreen
         else -> MaterialTheme.colorScheme.secondary
     }
-    val progress = (state.timeSeconds / 60.0).toFloat().coerceIn(0f, 1f)
-    val flowRate = BrewMath.flowRateGramsPerSec(state.yieldGrams, state.timeSeconds)
+
+    val progress = when {
+        isMeticulousHeating -> {
+            if (effectiveTargetTempC > 25.0 && meticulousLiveState.temperatureC > 1.0) {
+                ((meticulousLiveState.temperatureC - 25.0) / (effectiveTargetTempC - 25.0))
+                    .toFloat()
+                    .coerceIn(0.06f, 0.96f)
+            } else {
+                0.25f
+            }
+        }
+        isMeticulousReady -> 1f
+        else -> (displayTimeSeconds / 60.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    val flowRate = when {
+        isMeticulousExtracting -> {
+            if (meticulousLiveState.flowMlPerSec > 0.01) {
+                meticulousLiveState.flowMlPerSec
+            } else {
+                BrewMath.flowRateGramsPerSec(meticulousLiveState.weightGrams, displayTimeSeconds)
+            }
+        }
+        else -> BrewMath.flowRateGramsPerSec(state.yieldGrams, state.timeSeconds)
+    }
+
+    val isLiveActive = isMeticulousHeating || isMeticulousReady || isMeticulousExtracting || state.isTimerRunning
+
+    // Track when a shot finishes so we can show a discreet "time since brew" (m:ss) cooldown counter
+    var wasExtracting by remember { mutableStateOf(false) }
+    var shotFinishedAtMillis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    var elapsedSinceBrewSec by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(isMeticulousExtracting, state.timerPhase) {
+        if (isMeticulousExtracting || state.isTimerRunning) {
+            shotFinishedAtMillis = null
+            elapsedSinceBrewSec = 0L
+        } else if (wasExtracting || (state.timerPhase == TimerPhase.DONE && shotFinishedAtMillis == null && state.timeSeconds > 0.0)) {
+            shotFinishedAtMillis = System.currentTimeMillis()
+            elapsedSinceBrewSec = 0L
+        }
+        wasExtracting = isMeticulousExtracting
+    }
+
+    LaunchedEffect(shotFinishedAtMillis) {
+        val finishedAt = shotFinishedAtMillis ?: return@LaunchedEffect
+        while (true) {
+            elapsedSinceBrewSec = ((System.currentTimeMillis() - finishedAt) / 1000L).coerceAtLeast(0L)
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(24.dp),
@@ -2442,7 +2548,7 @@ private fun ShotTimerHeroCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             TimerAlertControlsRow(
-                isTimerRunning = state.isTimerRunning,
+                isTimerRunning = state.isTimerRunning || isMeticulousExtracting,
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings
             )
@@ -2473,24 +2579,40 @@ private fun ShotTimerHeroCard(
                             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
                         Text(
-                            text = String.format(Locale.US, "%.1fs", state.timeSeconds),
+                            text = when {
+                                (isMeticulousHeating || isMeticulousReady) && meticulousLiveState.temperatureC > 1.0 ->
+                                    String.format(Locale.US, "%.1f°C", meticulousLiveState.temperatureC)
+                                else ->
+                                    String.format(Locale.US, "%.1fs", displayTimeSeconds)
+                            },
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontFeatureSettings = "tnum"
                             ),
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                         Text(
-                            text = when (state.timerPhase) {
-                                TimerPhase.IDLE -> "${strings.bloomLabel} ${BrewMath.formatSeconds(state.preInfusionSeconds)}"
-                                TimerPhase.PRE_INFUSION -> "BLOOMING"
-                                TimerPhase.EXTRACTING -> "EXTRACTING"
-                                TimerPhase.DONE -> "PI ${BrewMath.formatSeconds(state.preInfusionSeconds)}"
+                            text = when {
+                                isMeticulousHeating -> strings.meticulousHeatingPrefix.uppercase(Locale.ROOT)
+                                isMeticulousReady -> strings.meticulousReadyCheck
+                                isMeticulousExtracting -> meticulousLiveState.stageName
+                                    .ifBlank { if (isMeticulousBlooming) "BLOOMING" else "EXTRACTING" }
+                                state.timerPhase == TimerPhase.IDLE ->
+                                    "${strings.bloomLabel} ${BrewMath.formatSeconds(state.preInfusionSeconds)}"
+                                state.timerPhase == TimerPhase.PRE_INFUSION -> "BLOOMING"
+                                state.timerPhase == TimerPhase.EXTRACTING -> "EXTRACTING"
+                                else -> "PI ${BrewMath.formatSeconds(state.preInfusionSeconds)}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (state.isTimerRunning) FontWeight.Bold else FontWeight.Medium,
-                            color = if (state.isTimerRunning) ringProgressColor else MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = if (isLiveActive) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isLiveActive) ringProgressColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2512,7 +2634,7 @@ private fun ShotTimerHeroCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = BrewMath.formatRatioDetailed(state.doseGrams, state.yieldGrams),
+                                text = BrewMath.formatRatioDetailed(state.doseGrams, displayYieldGrams),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -2526,76 +2648,180 @@ private fun ShotTimerHeroCard(
                             Text(
                                 text = if (flowRate > 0.0) String.format(Locale.US, "%.1f g/s", flowRate) else "—",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.secondary
+                                color = if (isMeticulousExtracting) ringProgressColor else MaterialTheme.colorScheme.secondary
                             )
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = onPrimaryAction,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(vertical = 10.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = when (state.timerPhase) {
-                                    TimerPhase.PRE_INFUSION -> MaterialTheme.colorScheme.secondary
-                                    TimerPhase.EXTRACTING -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.primary
-                                }
-                            )
+                    val isMeticulousLiveSession = isMeticulousEnabled &&
+                        (isMeticulousHeating || isMeticulousReady || isMeticulousExtracting)
+                    if (isMeticulousLiveSession) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = when (state.timerPhase) {
-                                    TimerPhase.PRE_INFUSION -> Icons.Filled.WaterDrop
-                                    TimerPhase.EXTRACTING -> Icons.Filled.Stop
-                                    else -> Icons.Filled.PlayArrow
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = when (state.timerPhase) {
-                                    TimerPhase.PRE_INFUSION -> "1st Drop"
-                                    TimerPhase.EXTRACTING -> strings.finishShot
-                                    else -> strings.startBloom
-                                },
-                                maxLines = 1
-                            )
-                        }
-
-                        if (state.timerPhase == TimerPhase.PRE_INFUSION) {
-                            FilledTonalIconButton(
-                                onClick = onStopTimer,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Stop,
-                                    contentDescription = strings.finishShot,
-                                    modifier = Modifier.size(18.dp)
+                            if (isMeticulousExtracting) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, ringProgressColor.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%.1f bar · %.1fg",
+                                            meticulousLiveState.pressureBar,
+                                            meticulousLiveState.weightGrams
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else if (isMeticulousHeating && effectiveTargetTempC > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ExtractionUnderColor.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%.0f°C → %.0f°C",
+                                            meticulousLiveState.temperatureC,
+                                            effectiveTargetTempC
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ExtractionUnderColor,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else if (shotFinishedAtMillis != null) {
+                                val mins = elapsedSinceBrewSec / 60L
+                                val secs = elapsedSinceBrewSec % 60L
+                                Text(
+                                    text = String.format(Locale.US, "%s %d:%02d", strings.sinceBrewPrefix, mins, secs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                            } else {
+                                Spacer(Modifier.width(1.dp))
                             }
-                        } else {
-                            FilledTonalIconButton(
-                                onClick = onResetTimer,
-                                modifier = Modifier.size(40.dp)
+
+                            FilledTonalButton(
+                                onClick = {
+                                    shotFinishedAtMillis = null
+                                    elapsedSinceBrewSec = 0L
+                                    onResetTimer()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = strings.resetLabel,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.resetLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onPrimaryAction,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 10.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = when (state.timerPhase) {
+                                        TimerPhase.PRE_INFUSION -> MaterialTheme.colorScheme.secondary
+                                        TimerPhase.EXTRACTING -> MaterialTheme.colorScheme.tertiary
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = when (state.timerPhase) {
+                                        TimerPhase.PRE_INFUSION -> Icons.Filled.WaterDrop
+                                        TimerPhase.EXTRACTING -> Icons.Filled.Stop
+                                        else -> Icons.Filled.PlayArrow
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = when (state.timerPhase) {
+                                        TimerPhase.PRE_INFUSION -> "1st Drop"
+                                        TimerPhase.EXTRACTING -> strings.finishShot
+                                        else -> strings.startBloom
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (state.timerPhase == TimerPhase.PRE_INFUSION) {
+                                FilledTonalIconButton(
+                                    onClick = onStopTimer,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = strings.finishShot,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        shotFinishedAtMillis = null
+                                        elapsedSinceBrewSec = 0L
+                                        onResetTimer()
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = strings.resetLabel,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (shotFinishedAtMillis != null && !state.isTimerRunning) {
+                            val mins = elapsedSinceBrewSec / 60L
+                            val secs = elapsedSinceBrewSec % 60L
+                            Text(
+                                text = String.format(Locale.US, "%s %d:%02d", strings.sinceBrewPrefix, mins, secs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    if (state.timerPhase == TimerPhase.PRE_INFUSION && targetBloomSec > state.timeSeconds) {
-                        val rem = kotlin.math.ceil(targetBloomSec - state.timeSeconds).toInt().coerceAtLeast(0)
+                    if ((state.timerPhase == TimerPhase.PRE_INFUSION || isMeticulousBlooming) &&
+                        targetBloomSec > displayTimeSeconds
+                    ) {
+                        val rem = kotlin.math.ceil(targetBloomSec - displayTimeSeconds).toInt().coerceAtLeast(0)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
