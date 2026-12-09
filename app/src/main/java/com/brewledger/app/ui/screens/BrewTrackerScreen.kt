@@ -466,6 +466,7 @@ fun BrewTrackerScreen(
                     saveNextBrewReminder = saveNextBrewReminder,
                     onSaveNextBrewReminderChange = { saveNextBrewReminder = it },
                     computedNextTip = computedNextTip,
+                    onClearPendingShotTelemetry = onClearPendingShotTelemetry,
                     callbacks = callbacks
                 )
             }
@@ -1307,6 +1308,7 @@ private fun BrewEvaluationStepContent(
     saveNextBrewReminder: Boolean,
     onSaveNextBrewReminderChange: (Boolean) -> Unit,
     computedNextTip: NextDialInTip?,
+    onClearPendingShotTelemetry: () -> Unit,
     callbacks: BrewTrackerCallbacks
 ) = with(callbacks) {
     val strings = LocalStrings.current
