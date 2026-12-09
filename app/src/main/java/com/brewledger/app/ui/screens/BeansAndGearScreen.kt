@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Remove
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.AlertDialog
@@ -114,17 +116,29 @@ import com.brewledger.app.scanner.CoffeeBagScanCoordinator
 import com.brewledger.app.ui.components.FlavorTagIcon
 import com.brewledger.app.ui.components.PortafilterIcon
 import com.brewledger.app.ui.components.ProcessTagIcon
+import com.brewledger.app.ui.i18n.AppLanguage
 import com.brewledger.app.ui.i18n.BeanLocalizer
 import com.brewledger.app.ui.i18n.LocalStrings
 import com.brewledger.app.ui.i18n.roastLevelLabel
 import com.brewledger.app.ui.i18n.storageStateLabel
 import com.brewledger.app.ui.theme.DialedInGreen
 import com.brewledger.app.ui.theme.ExtractionUnderColor
+import com.brewledger.app.update.AppUpdateUiState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+data class AppSettingsUi(
+    val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
+    val onSelectLanguage: (AppLanguage) -> Unit = {},
+    val currentVersionName: String = "",
+    val updateState: AppUpdateUiState = AppUpdateUiState.Idle,
+    val onCheckForUpdates: () -> Unit = {},
+    val onOpenUpdateDialog: () -> Unit = {},
+    val onOpenBackupSheet: () -> Unit = {}
+)
 
 private enum class BeansViewTab {
     SHELF, CATALOG
@@ -165,6 +179,7 @@ fun BeansAndGearScreen(
     onPickMeticulousShotFile: () -> Unit = {},
     isDarkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
+    appSettings: AppSettingsUi? = null,
     showSection: Int = 0, // 0 = Beans, 1 = Gear & Setup
     modifier: Modifier = Modifier
 ) {
@@ -745,6 +760,12 @@ fun BeansAndGearScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (appSettings != null) {
+            item {
+                AppSettingsCard(appSettings = appSettings)
             }
         }
 
@@ -2410,6 +2431,196 @@ private fun MeticulousSettingsCard(
                         Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Import Local .shot.json File")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSettingsCard(appSettings: AppSettingsUi) {
+    val strings = LocalStrings.current
+    var settingsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { settingsExpanded = !settingsExpanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = strings.appSettingsEyebrow,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${appSettings.currentLanguage.nativeName} • v${appSettings.currentVersionName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Icon(
+                        imageVector = if (settingsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = settingsExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Language Picker
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = strings.languageLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AppLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = appSettings.currentLanguage == lang,
+                                    onClick = { appSettings.onSelectLanguage(lang) },
+                                    label = { Text(lang.nativeName) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // App Updates (GitHub Releases)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.appUpdatesLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${strings.currentVersionPrefix} v${appSettings.currentVersionName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        val updateState = appSettings.updateState
+                        val statusText = when (updateState) {
+                            is AppUpdateUiState.Checking -> strings.checkingUpdatesLabel
+                            is AppUpdateUiState.UpToDate -> strings.upToDateLabel
+                            is AppUpdateUiState.Available -> "${strings.updateAvailableTitle}: ${updateState.info.tagName}"
+                            is AppUpdateUiState.Downloading -> strings.downloadingUpdateLabel
+                            is AppUpdateUiState.ReadyToInstall -> "${strings.updateAvailableTitle}: ${updateState.info.tagName}"
+                            is AppUpdateUiState.Error -> updateState.message
+                            AppUpdateUiState.Idle -> null
+                        }
+                        if (statusText != null) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (updateState is AppUpdateUiState.Error) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                }
+                            )
+                        }
+
+                        val hasPendingUpdate = updateState is AppUpdateUiState.Available ||
+                            updateState is AppUpdateUiState.ReadyToInstall
+                        OutlinedButton(
+                            onClick = {
+                                if (hasPendingUpdate) appSettings.onOpenUpdateDialog() else appSettings.onCheckForUpdates()
+                            },
+                            enabled = updateState !is AppUpdateUiState.Checking &&
+                                updateState !is AppUpdateUiState.Downloading,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (hasPendingUpdate) {
+                                    strings.downloadAndInstallCta
+                                } else {
+                                    strings.checkForUpdatesCta
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Backup & Export (JSON / CSV / Google Sheets)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = when (appSettings.currentLanguage) {
+                                AppLanguage.FRENCH -> "Sauvegarde & Export"
+                                AppLanguage.CHINESE -> "备份与导出"
+                                AppLanguage.ENGLISH -> "Backup & Export"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedButton(
+                            onClick = appSettings.onOpenBackupSheet,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = when (appSettings.currentLanguage) {
+                                    AppLanguage.FRENCH -> "Google Sheets, JSON & CSV"
+                                    AppLanguage.CHINESE -> "Google Sheets、JSON 与 CSV"
+                                    AppLanguage.ENGLISH -> "Google Sheets, JSON & CSV"
+                                }
+                            )
+                        }
                     }
                 }
             }

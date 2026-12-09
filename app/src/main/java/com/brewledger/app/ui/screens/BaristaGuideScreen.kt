@@ -2,10 +2,8 @@ package com.brewledger.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -54,7 +48,6 @@ import com.brewledger.app.data.SensoryDimension
 import com.brewledger.app.data.TasteDiagnosis
 import com.brewledger.app.ui.i18n.AppLanguage
 import com.brewledger.app.ui.i18n.LocalStrings
-import com.brewledger.app.update.AppUpdateUiState
 
 private val SENSORY_SCORE_COLORS = listOf(
     Color(0xFFC95B49), // 1 - Terracotta
@@ -84,13 +77,6 @@ private val SUBSTANCE_5_POURS = listOf(
 
 @Composable
 fun BaristaGuideScreen(
-    currentLanguage: AppLanguage,
-    onSelectLanguage: (AppLanguage) -> Unit,
-    currentVersionName: String,
-    updateState: AppUpdateUiState,
-    onCheckForUpdates: () -> Unit,
-    onOpenUpdateDialog: () -> Unit,
-    onOpenBackupSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -106,7 +92,6 @@ fun BaristaGuideScreen(
     var selectedDiagnosisIndex by remember { mutableStateOf(0) }
     val selected = diagnoses[selectedDiagnosisIndex.coerceIn(0, diagnoses.lastIndex)]
     var selectedSensoryDimension by remember { mutableStateOf(SensoryDimension.SWEETNESS) }
-    var settingsExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -211,190 +196,6 @@ fun BaristaGuideScreen(
                 }
             }
         )
-
-        // Discrete, folded-by-default App Settings (Language + GitHub Releases Auto-Updater)
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { settingsExpanded = !settingsExpanded }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.appSettingsEyebrow,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "${currentLanguage.nativeName} • v$currentVersionName",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Icon(
-                            imageVector = if (settingsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = settingsExpanded) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Language Picker
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = strings.languageLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = currentLanguage == lang,
-                                        onClick = { onSelectLanguage(lang) },
-                                        label = { Text(lang.nativeName) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // App Updates (GitHub Releases)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = strings.appUpdatesLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${strings.currentVersionPrefix} v$currentVersionName",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            val statusText = when (updateState) {
-                                is AppUpdateUiState.Checking -> strings.checkingUpdatesLabel
-                                is AppUpdateUiState.UpToDate -> strings.upToDateLabel
-                                is AppUpdateUiState.Available -> "${strings.updateAvailableTitle}: ${updateState.info.tagName}"
-                                is AppUpdateUiState.Downloading -> strings.downloadingUpdateLabel
-                                is AppUpdateUiState.ReadyToInstall -> "${strings.updateAvailableTitle}: ${updateState.info.tagName}"
-                                is AppUpdateUiState.Error -> updateState.message
-                                AppUpdateUiState.Idle -> null
-                            }
-                            if (statusText != null) {
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (updateState is AppUpdateUiState.Error) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    }
-                                )
-                            }
-
-                            val hasPendingUpdate = updateState is AppUpdateUiState.Available ||
-                                updateState is AppUpdateUiState.ReadyToInstall
-                            OutlinedButton(
-                                onClick = {
-                                    if (hasPendingUpdate) onOpenUpdateDialog() else onCheckForUpdates()
-                                },
-                                enabled = updateState !is AppUpdateUiState.Checking &&
-                                    updateState !is AppUpdateUiState.Downloading,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SystemUpdate,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (hasPendingUpdate) {
-                                        strings.downloadAndInstallCta
-                                    } else {
-                                        strings.checkForUpdatesCta
-                                    }
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Backup & Export (JSON / CSV / Google Sheets)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = when (currentLanguage) {
-                                    AppLanguage.FRENCH -> "Sauvegarde & Export"
-                                    AppLanguage.CHINESE -> "备份与导出"
-                                    AppLanguage.ENGLISH -> "Backup & Export"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            OutlinedButton(
-                                onClick = onOpenBackupSheet,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = when (currentLanguage) {
-                                        AppLanguage.FRENCH -> "Google Sheets, JSON & CSV"
-                                        AppLanguage.CHINESE -> "Google Sheets、JSON 与 CSV"
-                                        AppLanguage.ENGLISH -> "Google Sheets, JSON & CSV"
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         Spacer(Modifier.height(12.dp))
     }

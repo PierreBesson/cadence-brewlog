@@ -1442,18 +1442,20 @@ fun BrewLedgerApp(
                         },
                         isDarkTheme = isDarkTheme,
                         onToggleTheme = onToggleTheme,
+                        appSettings = com.brewledger.app.ui.screens.AppSettingsUi(
+                            currentLanguage = currentLanguage,
+                            onSelectLanguage = onSelectLanguage,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                            updateState = updateState,
+                            onCheckForUpdates = { checkForUpdates(silent = false) },
+                            onOpenUpdateDialog = { showUpdateDialog = true },
+                            onOpenBackupSheet = { showSyncSheet = true }
+                        ),
                         showSection = 1,
                         modifier = Modifier.weight(1f)
                     )
                 } else {
                     BaristaGuideScreen(
-                        currentLanguage = currentLanguage,
-                        onSelectLanguage = onSelectLanguage,
-                        currentVersionName = BuildConfig.VERSION_NAME,
-                        updateState = updateState,
-                        onCheckForUpdates = { checkForUpdates(silent = false) },
-                        onOpenUpdateDialog = { showUpdateDialog = true },
-                        onOpenBackupSheet = { showSyncSheet = true },
                         modifier = Modifier.weight(1f)
                     )
                 }
