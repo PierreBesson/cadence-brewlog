@@ -133,4 +133,17 @@ class MeticulousProfilePatcherTest {
             )
         )
     }
+
+    @Test
+    fun `buildCadencePourOverProfileJson produces zero-flow trigger profile and matches name`() {
+        val raw = MeticulousProfilePatcher.buildCadencePourOverProfileJson()
+        val root = Json.parseToJsonElement(raw).jsonObject
+        assertEquals(MeticulousProfilePatcher.CADENCE_POUROVER_PROFILE_NAME, root["name"]!!.jsonPrimitive.content)
+        assertEquals(20.0, root["temperature"]!!.jsonPrimitive.double, 0.01)
+        val stage = root["stages"]!!.jsonArray.first().jsonObject
+        assertEquals("flow", stage["type"]!!.jsonPrimitive.content)
+        assertTrue(MeticulousProfilePatcher.isCadencePourOverProfile("Cadence Pour-Over"))
+        assertTrue(MeticulousProfilePatcher.isCadencePourOverProfile("cadence pour"))
+        assertFalse(MeticulousProfilePatcher.isCadencePourOverProfile("Rao Bloom"))
+    }
 }

@@ -315,6 +315,9 @@ class BrewLedgerViewModel(
     private val filterScaleRecorder = FilterScaleRecorder()
     private var currentPourSchedule: List<PourStep> = BrewMath.buildJoachimPourSchedule(200.0, 5)
     private var pendingPatchedMeticulousProfileJson: String? = null
+    @Volatile
+    private var suppressNextMeticulousShotPull: Boolean = false
+    private var lastDialTriggerMillis: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -330,6 +333,10 @@ class BrewLedgerViewModel(
             viewModelScope.launch {
                 monitor.shotCompletedEvents.collect {
                     _meticulousShotPrepActive.value = false
+                    if (suppressNextMeticulousShotPull) {
+                        suppressNextMeticulousShotPull = false
+                        return@collect
+                    }
                     val cfg = meticulousConfig.value
                     if (cfg.isEnabled && cfg.autoFillOnShotComplete && _activeBrew.value.brewMode == BrewMode.ESPRESSO) {
                         pullLastShotAfterExtraction()
@@ -340,10 +347,41 @@ class BrewLedgerViewModel(
                 monitor.liveState.collect { live ->
                     val cfg = meticulousConfig.value
                     val active = _activeBrew.value
-                    if (!cfg.isEnabled || active.brewMode != BrewMode.FILTER) return@collect
+                    if (!cfg.isEnabled) return@collect
                     val isConnected = live.status == MeticulousConnectionStatus.CONNECTED ||
                         live.status == MeticulousConnectionStatus.EXTRACTING
                     if (!isConnected) return@collect
+
+                    // One-tap / long-press on Meticulous dial with "Cadence Pour-Over" profile:
+                    // start Filter brew on phone immediately without requiring arming, and stop
+                    // the dummy machine profile so Meticulous stays idle with scale streaming.
+                    if (live.status == MeticulousConnectionStatus.EXTRACTING &&
+                        MeticulousProfilePatcher.isCadencePourOverProfile(live.activeProfileName)
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (!active.isTimerRunning &&
+                            active.timerPhase != TimerPhase.DONE &&
+                            now - lastDialTriggerMillis > 4_000L
+                        ) {
+                            lastDialTriggerMillis = now
+                            suppressNextMeticulousShotPull = true
+                            _filterAutoStartArmed.value = false
+                            filterScaleRecorder.reset()
+                            if (active.brewMode != BrewMode.FILTER) {
+                                setBrewMode(BrewMode.FILTER)
+                            }
+                            if (cfg.baseUrl.isNotBlank()) {
+                                viewModelScope.launch {
+                                    meticulousApiClient.executeAction(cfg.baseUrl, "stop")
+                                }
+                            }
+                            primaryTimerAction()
+                            _snackbarMessage.value = "Pour-over started from Meticulous dial"
+                        }
+                        return@collect
+                    }
+
+                    if (active.brewMode != BrewMode.FILTER) return@collect
 
                     if (_filterAutoStartArmed.value && !active.isTimerRunning && active.timerPhase != TimerPhase.DONE) {
                         if (filterScaleRecorder.shouldAutoStart(live.weightGrams)) {
@@ -2301,6 +2339,29 @@ class BrewLedgerViewModel(
             }
         } else {
             _filterAutoStartArmed.value = true
+        }
+    }
+
+    /**
+     * One-time setup: saves the zero-heat, zero-flow "Cadence Pour-Over" trigger profile
+     * onto the Meticulous machine so long-pressing it on the dial starts pour-over on the phone.
+     */
+    fun createCadencePourOverProfileOnMeticulous() {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) {
+            _snackbarMessage.value = "Set your Meticulous machine address first"
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val json = MeticulousProfilePatcher.buildCadencePourOverProfileJson()
+            val res = meticulousApiClient.saveProfile(baseUrl, json)
+            _isLoadingMeticulous.value = false
+            res.onSuccess {
+                _snackbarMessage.value = "\"${MeticulousProfilePatcher.CADENCE_POUROVER_PROFILE_NAME}\" saved on Meticulous"
+            }.onFailure { err ->
+                _snackbarMessage.value = "Failed to save profile: ${err.message ?: "error"}"
+            }
         }
     }
 

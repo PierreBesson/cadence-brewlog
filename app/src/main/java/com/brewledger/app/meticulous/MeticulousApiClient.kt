@@ -159,6 +159,14 @@ class MeticulousApiClient(
     }
 
     /**
+     * Saves a profile JSON into the Meticulous machine's profile library (`POST /api/v1/profile/save`).
+     */
+    suspend fun saveProfile(baseUrl: String, profileJson: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        executePost("$validBase/api/v1/profile/save", profileJson) { Unit }
+    }
+
+    /**
      * Pushes a shot rating (`"like"`, `"dislike"`, or `null` to clear) to Meticulous history
      * (`POST /api/v1/history/rating/{shot_id}`).
      */

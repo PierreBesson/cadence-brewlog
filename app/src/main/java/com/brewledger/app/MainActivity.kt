@@ -1330,6 +1330,7 @@ fun BrewLedgerApp(
                 onStartMeticulousScan = viewModel::startMeticulousDiscovery,
                 onStopMeticulousScan = viewModel::stopMeticulousDiscovery,
                 onSyncMeticulousProfiles = viewModel::syncProfilesFromMeticulous,
+                onCreateCadencePourOverProfile = viewModel::createCadencePourOverProfileOnMeticulous,
                 onOpenMeticulousImport = { showMeticulousImportSheet = true },
                 onPickMeticulousShotFile = {
                     shotFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -1436,6 +1437,7 @@ fun BrewLedgerApp(
                         onStartMeticulousScan = viewModel::startMeticulousDiscovery,
                         onStopMeticulousScan = viewModel::stopMeticulousDiscovery,
                         onSyncMeticulousProfiles = viewModel::syncProfilesFromMeticulous,
+                onCreateCadencePourOverProfile = viewModel::createCadencePourOverProfileOnMeticulous,
                         onOpenMeticulousImport = { showMeticulousImportSheet = true },
                         onPickMeticulousShotFile = {
                             shotFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))

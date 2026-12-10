@@ -630,7 +630,13 @@ private fun BrewExtractionStepContent(
     var beanMenuExpanded by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<ShotProfileEntity?>(null) }
     var brewOptionsExpanded by remember { mutableStateOf(false) }
+    val isMeticulousConnected = meticulousConfig.isEnabled && (
+        meticulousLiveState.status == MeticulousConnectionStatus.CONNECTED ||
+            meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
+        )
+    val isFilterActiveMeticulousBrew = isFilter && state.isTimerRunning && isMeticulousConnected
 
+    if (!isFilterActiveMeticulousBrew) {
         // Active Coffee Bean Selector Card
         Card(
             onClick = { beanMenuExpanded = true },
@@ -900,9 +906,10 @@ private fun BrewExtractionStepContent(
                 }
             }
         }
+    }
 
         // Next-Brew Dial-In Recommendation Banner (Closed-Loop from previous evaluation)
-        AnimatedVisibility(visible = nextDialInTip != null) {
+        AnimatedVisibility(visible = nextDialInTip != null && !isFilterActiveMeticulousBrew) {
             nextDialInTip?.let { tip ->
                 val diag = TasteDiagnosis.fromKey(tip.diagnosisKey)
                 val diagTitle = DialInGuideData.diagnosisTitle(diag, strings.language)
@@ -975,11 +982,6 @@ private fun BrewExtractionStepContent(
                 }
             }
         }
-
-        val isMeticulousConnected = meticulousConfig.isEnabled && (
-            meticulousLiveState.status == MeticulousConnectionStatus.CONNECTED ||
-                meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
-            )
 
         if (meticulousConfig.isEnabled) {
             MeticulousLiveStrip(
@@ -2107,6 +2109,219 @@ private fun FilterPourTimerHeroCard(
         null
     }
 
+    if (meticulousConnected && state.isTimerRunning) {
+        // === OPTION B2: ULTRA-MINIMAL KETTLE MODE ===
+        // Scale & current pour target live exclusively in MeticulousLiveStrip above.
+        // Here we show only: subtle elapsed + alert/reset, hero next-pour countdown, and 3-step window.
+        val windowStart = when {
+            schedule.size <= 3 -> 0
+            activeStepIndex <= 0 -> 0
+            activeStepIndex >= schedule.lastIndex -> (schedule.size - 3).coerceAtLeast(0)
+            else -> activeStepIndex - 1
+        }
+        val windowSteps = schedule.subList(
+            windowStart,
+            (windowStart + 3).coerceAtMost(schedule.size)
+        )
+
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Subtle top bar: elapsed time + single alert toggle + reset
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = BrewMath.formatMinSec(elapsedSec),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val anyAlertOn = alertSettings.soundEnabled || alertSettings.voiceEnabled || alertSettings.hapticEnabled
+                        FilledTonalIconButton(
+                            onClick = {
+                                val next = !anyAlertOn
+                                onUpdateAlertSettings(
+                                    alertSettings.copy(
+                                        soundEnabled = next,
+                                        hapticEnabled = next,
+                                        voiceEnabled = if (next) alertSettings.voiceEnabled else false
+                                    )
+                                )
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (anyAlertOn) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsOff,
+                                contentDescription = "Toggle alerts",
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = onResetTimer,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = strings.resetLabel,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Hero Next-Pour Countdown Card (no timestamp, just countdown + target + delta)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (nextStep != null) {
+                            val inSec = kotlin.math.ceil(nextStep.startSeconds - elapsedSec).toInt().coerceAtLeast(0)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${strings.nextStagePrefix.uppercase(Locale.ROOT)} · P${nextStep.number} (${nextStep.targetGrams}g)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
+                                )
+                                Text(
+                                    text = "${strings.countdownInPrefix} ${inSec}s",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Text(
+                                text = "+${nextStep.deltaGrams}g",
+                                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "DRAWDOWN",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = BrewMath.formatMinSec(elapsedSec),
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            Text(
+                                text = BrewMath.formatGrams(state.yieldGrams),
+                                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+
+                // 3-Step Sliding Window (Done / Current / Next)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        windowSteps.forEach { step ->
+                            val idx = schedule.indexOf(step)
+                            val isCurrent = idx == activeStepIndex
+                            val isDone = activeStepIndex > idx
+                            val prefix = when {
+                                isDone -> "✓"
+                                isCurrent -> "▶"
+                                else -> "•"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isCurrent) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                else Color.Transparent,
+                                border = if (isCurrent) BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary) else null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = if (isCurrent) 8.dp else 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$prefix P${step.number}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = when {
+                                            isCurrent -> MaterialTheme.colorScheme.onSecondaryContainer
+                                            isDone -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = com.brewledger.app.ui.i18n.BeanLocalizer.localizePourNote(
+                                            step.note,
+                                            strings.language
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onSecondaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 8.dp)
+                                    )
+                                    Text(
+                                        text = "${step.targetGrams}g",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -2125,40 +2340,6 @@ private fun FilterPourTimerHeroCard(
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings
             )
-
-            if (meticulousConnected && state.isTimerRunning) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = buildString {
-                                append(String.format(Locale.US, "%.1fg", meticulousLiveState.weightGrams))
-                                if (activeStepTargetG != null) {
-                                    append(" / ${activeStepTargetG}g")
-                                }
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f g/s", meticulousLiveState.flowMlPerSec),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3829,67 +4010,109 @@ private fun MeticulousLiveStrip(
                     }
 
                     isConnected -> {
-                        // Prominent Tare button (stands out when connected/pressable)
-                        FilledTonalIconButton(
-                            onClick = onTareScale,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            ),
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = TareScaleIcon,
-                                contentDescription = "Tare scale",
-                                modifier = Modifier.size(20.dp)
-                            )
+                        val activePourStep = if (isFilterMode && isTimerRunning && resolvedPourSchedule.isNotEmpty()) {
+                            val activeIdx = resolvedPourSchedule.indexOfLast { elapsedTimerSeconds >= it.startSeconds }.coerceAtLeast(0)
+                            resolvedPourSchedule.getOrNull(activeIdx)
+                        } else {
+                            null
                         }
-
-                        // Live weight with visual green lock when within ±0.1g of target
-                        val weightColor by animateColorAsState(
-                            targetValue = if (isAtTargetWeight) DialedInGreen else MaterialTheme.colorScheme.onSurface,
-                            label = "metWeightColor"
-                        )
-                        Text(
-                            text = if (isAtTargetWeight) {
-                                String.format(Locale.US, "%.1fg ✓", liveState.weightGrams)
-                            } else {
-                                String.format(Locale.US, "%.1fg", liveState.weightGrams)
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = weightColor,
-                            maxLines = 1
-                        )
                         if (isFilterMode && isTimerRunning) {
+                            val stepReached = activePourStep != null && liveState.weightGrams >= activePourStep.targetGrams - 1.0
+                            val weightColor by animateColorAsState(
+                                targetValue = if (stepReached || isAtTargetWeight) DialedInGreen else MaterialTheme.colorScheme.onSurface,
+                                label = "metFilterWeightColor"
+                            )
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1fg", liveState.weightGrams.coerceAtLeast(0.0)),
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = weightColor,
+                                    maxLines = 1
+                                )
+                                if (activePourStep != null) {
+                                    Text(
+                                        text = "/ ${activePourStep.targetGrams}g",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            FilledTonalIconButton(
+                                onClick = onTareScale,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TareScaleIcon,
+                                    contentDescription = "Tare scale",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            // Prominent Tare button (stands out when connected/pressable)
+                            FilledTonalIconButton(
+                                onClick = onTareScale,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TareScaleIcon,
+                                    contentDescription = "Tare scale",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Live weight with visual green lock when within ±0.1g of target
+                            val weightColor by animateColorAsState(
+                                targetValue = if (isAtTargetWeight) DialedInGreen else MaterialTheme.colorScheme.onSurface,
+                                label = "metWeightColor"
+                            )
                             Text(
-                                text = String.format(Locale.US, "%.1f g/s", liveState.flowMlPerSec),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.secondary,
+                                text = if (isAtTargetWeight) {
+                                    String.format(Locale.US, "%.1fg ✓", liveState.weightGrams)
+                                } else {
+                                    String.format(Locale.US, "%.1fg", liveState.weightGrams)
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = weightColor,
                                 maxLines = 1
                             )
-                        }
 
-                        // Dose-in icon (downward arrow into dosing basket)
-                        FilledTonalIconButton(
-                            onClick = onApplyWeightToDose,
-                            enabled = canApplyDose,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = DialedInGreen.copy(alpha = 0.22f),
-                                contentColor = DialedInGreen,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = DoseInIcon,
-                                contentDescription = "Set dose from scale",
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                            // Dose-in icon (downward arrow into dosing basket)
+                            FilledTonalIconButton(
+                                onClick = onApplyWeightToDose,
+                                enabled = canApplyDose,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = DialedInGreen.copy(alpha = 0.22f),
+                                    contentColor = DialedInGreen,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = DoseInIcon,
+                                    contentDescription = "Set dose from scale",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
 
-                        Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
 
                     isStandby -> {
@@ -4222,15 +4445,27 @@ private fun MeticulousLiveStrip(
                 }
             }
 
-            // Filter Live Pour-Target Progress Bar & Rate Guide
+            // Filter Live Pour-Target Progress Bar
             val showFilterPourGuide = isFilterMode && isConnected && isTimerRunning && resolvedPourSchedule.isNotEmpty()
             AnimatedVisibility(visible = showFilterPourGuide) {
-                MeticulousFilterPourGuide(
-                    weightGrams = liveState.weightGrams,
-                    flowGps = liveState.flowMlPerSec,
-                    elapsedSeconds = elapsedTimerSeconds,
-                    schedule = resolvedPourSchedule
-                )
+                val activeIdx = resolvedPourSchedule.indexOfLast { elapsedTimerSeconds >= it.startSeconds }.coerceAtLeast(0)
+                val currentStep = resolvedPourSchedule.getOrNull(activeIdx)
+                if (currentStep != null) {
+                    val prevTarget = if (activeIdx > 0) resolvedPourSchedule[activeIdx - 1].targetGrams.toDouble() else 0.0
+                    val stepTarget = currentStep.targetGrams.toDouble().coerceAtLeast(1.0)
+                    val stepSpan = (stepTarget - prevTarget).coerceAtLeast(1.0)
+                    val stepProgress = ((liveState.weightGrams - prevTarget) / stepSpan).toFloat().coerceIn(0f, 1f)
+                    val stepReached = liveState.weightGrams >= stepTarget - 1.0
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { stepProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = if (stepReached) DialedInGreen else MaterialTheme.colorScheme.secondary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                }
             }
         }
     }

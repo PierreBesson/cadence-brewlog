@@ -175,6 +175,7 @@ fun BeansAndGearScreen(
     onStartMeticulousScan: () -> Unit = {},
     onStopMeticulousScan: () -> Unit = {},
     onSyncMeticulousProfiles: () -> Unit = {},
+    onCreateCadencePourOverProfile: () -> Unit = {},
     onOpenMeticulousImport: () -> Unit = {},
     onPickMeticulousShotFile: () -> Unit = {},
     isDarkTheme: Boolean = false,
@@ -977,6 +978,7 @@ fun BeansAndGearScreen(
                 onStartScan = onStartMeticulousScan,
                 onStopScan = onStopMeticulousScan,
                 onSyncProfiles = onSyncMeticulousProfiles,
+                onCreatePourOverProfile = onCreateCadencePourOverProfile,
                 onOpenImport = onOpenMeticulousImport,
                 onPickShotFile = onPickMeticulousShotFile
             )
@@ -2193,6 +2195,7 @@ private fun MeticulousSettingsCard(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onSyncProfiles: () -> Unit,
+    onCreatePourOverProfile: () -> Unit,
     onOpenImport: () -> Unit,
     onPickShotFile: () -> Unit
 ) {
@@ -2431,6 +2434,26 @@ private fun MeticulousSettingsCard(
                         Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Import Local .shot.json File")
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(
+                            onClick = onCreatePourOverProfile,
+                            enabled = config.baseUrl.isNotBlank() && !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Create \"Cadence Pour-Over\" Profile on Machine", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text(
+                            text = "One-time setup: saves a zero-flow trigger profile on Meticulous. Long-press it on the dial to start Pour-Over on your phone without arming.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

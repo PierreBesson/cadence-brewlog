@@ -124,4 +124,52 @@ object MeticulousProfilePatcher {
     }
 
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0
+
+    const val CADENCE_POUROVER_PROFILE_NAME = "Cadence Pour-Over"
+    const val CADENCE_POUROVER_PROFILE_ID = "cadence-pour-over-trigger"
+
+    fun isCadencePourOverProfile(profileName: String?): Boolean {
+        val norm = profileName?.trim()?.lowercase(Locale.US).orEmpty()
+        return norm == "cadence pour-over" || norm.contains("cadence pour")
+    }
+
+    /**
+     * Builds a zero-heat, zero-flow Meticulous profile JSON used as a one-tap / long-press
+     * dial trigger to start a Pour-Over session in Cadence on the phone.
+     */
+    fun buildCadencePourOverProfileJson(): String = """
+        {
+          "id": "$CADENCE_POUROVER_PROFILE_ID",
+          "name": "$CADENCE_POUROVER_PROFILE_NAME",
+          "author": "Cadence",
+          "author_id": "cadence-brewlog",
+          "temperature": 20.0,
+          "final_weight": 200.0,
+          "display": {
+            "shortDescription": "Start pour-over in Cadence",
+            "description": "Long-press dial to start Pour-Over brew in Cadence app",
+            "accentColor": "#B36A3E"
+          },
+          "stages": [
+            {
+              "name": "Cadence Trigger",
+              "key": "cadence_trigger",
+              "type": "flow",
+              "dynamics": {
+                "points": [[0, 0]],
+                "over": "time",
+                "interpolation": "linear"
+              },
+              "exit_triggers": [
+                {
+                  "type": "time",
+                  "value": 1,
+                  "relative": true,
+                  "comparison": ">="
+                }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
 }
