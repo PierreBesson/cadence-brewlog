@@ -295,7 +295,7 @@ private fun SensoryScaleCompassCard(
                                         Text(
                                             text = score.toString(),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White,
+                                            color = if (score == 3) Color(0xFF1F1611) else Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }

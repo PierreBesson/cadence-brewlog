@@ -524,15 +524,13 @@ fun BrewTrackerScreen(
             Spacer(Modifier.height(8.dp))
         }
 
-        // Sticky Bottom CTA Bar (always reachable without scrolling)
+        // Sticky Bottom CTA Bar (M3 tonal surfaceContainer)
         Surface(
-            color = MaterialTheme.colorScheme.background,
-            tonalElevation = 2.dp,
-            shadowElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 3.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -644,7 +642,7 @@ private fun BrewExtractionStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Row(
                 modifier = Modifier
@@ -1159,7 +1157,7 @@ private fun BrewExtractionStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -1397,7 +1395,7 @@ private fun BrewEvaluationStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -1492,7 +1490,7 @@ private fun BrewEvaluationStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -1755,7 +1753,7 @@ private fun BrewEvaluationStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -1862,7 +1860,7 @@ private fun BrewEvaluationStepContent(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -2129,7 +2127,7 @@ private fun FilterPourTimerHeroCard(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer
             ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = null
         ) {
             Column(
                 modifier = Modifier
@@ -2251,7 +2249,7 @@ private fun FilterPourTimerHeroCard(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    border = null
                 ) {
                     Column(
                         modifier = Modifier
@@ -2327,7 +2325,7 @@ private fun FilterPourTimerHeroCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -2499,7 +2497,7 @@ private fun FilterPourTimerHeroCard(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier
@@ -2814,7 +2812,7 @@ private fun ShotTimerHeroCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -3337,7 +3335,7 @@ private fun NumericStepperCard(
             ) {
                 FilledIconButton(
                     onClick = onDecrement,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(36.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -3354,7 +3352,7 @@ private fun NumericStepperCard(
                 )
                 FilledIconButton(
                     onClick = onIncrement,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(36.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -3401,7 +3399,7 @@ private fun GrindStepperCard(
                 FilledIconButton(
                     onClick = { onStep(-0.5) },
                     enabled = isNumeric,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(36.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface
@@ -3433,7 +3431,7 @@ private fun GrindStepperCard(
                 FilledIconButton(
                     onClick = { onStep(0.5) },
                     enabled = isNumeric,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(36.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface

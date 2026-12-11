@@ -76,6 +76,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -141,7 +144,7 @@ data class AppSettingsUi(
 )
 
 private enum class BeansViewTab {
-    SHELF, CATALOG
+    SHELF, CATALOG, ARCHIVE
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -261,11 +264,15 @@ fun BeansAndGearScreen(
     val allCatalogBeansCount = remember(beans) {
         beans.count { it.isSubstanceCatalog || it.catalogSource.isNotBlank() }
     }
+    val allArchiveBeansCount = remember(beans) {
+        beans.count { !it.isOnShelf && !it.isSubstanceCatalog && it.catalogSource.isBlank() }
+    }
 
     val tabBeans = remember(beans, activeTab) {
         when (activeTab) {
             BeansViewTab.SHELF -> beans.filter { it.isOnShelf }
             BeansViewTab.CATALOG -> beans.filter { it.isSubstanceCatalog || it.catalogSource.isNotBlank() }
+            BeansViewTab.ARCHIVE -> beans.filter { !it.isOnShelf && !it.isSubstanceCatalog && it.catalogSource.isBlank() }
         }
     }
 
@@ -379,59 +386,33 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Shelf vs Catalog Segmented Switcher
+        // Shelf vs Catalog vs Archive M3 Segmented Switcher
         item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        Triple(BeansViewTab.SHELF, "${strings.shelfTabLabel} ($allShelfBeansCount)", Icons.Filled.Inventory2),
-                        Triple(BeansViewTab.CATALOG, "${strings.catalogTabLabel} ($allCatalogBeansCount)", Icons.Filled.Storefront)
-                    ).forEach { (tab, label, icon) ->
-                        val selected = activeTab == tab
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { activeTab = tab }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 10.dp, horizontal = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+            val archiveLabel = when (strings.language) {
+                com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Archives"
+                com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "归档"
+                else -> "Archive"
+            }
+            val tabs = listOf(
+                BeansViewTab.SHELF to "${strings.shelfTabLabel} ($allShelfBeansCount)",
+                BeansViewTab.CATALOG to "${strings.catalogTabLabel} ($allCatalogBeansCount)",
+                BeansViewTab.ARCHIVE to "$archiveLabel ($allArchiveBeansCount)"
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { idx, (tab, label) ->
+                    SegmentedButton(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
+                    )
                 }
             }
         }
@@ -1310,7 +1291,7 @@ private fun BeanLedgerCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(
             modifier = Modifier
@@ -1422,24 +1403,34 @@ private fun BeanLedgerCard(
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { onAdjustRemainingGrams(-18.0) },
-                                    modifier = Modifier.size(28.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onAdjustRemainingGrams(-18.0) }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Remove,
-                                        contentDescription = "-18g",
-                                        modifier = Modifier.size(15.dp)
+                                    Text(
+                                        text = "-18g",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                     )
                                 }
-                                IconButton(
-                                    onClick = { onAdjustRemainingGrams(50.0) },
-                                    modifier = Modifier.size(28.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onAdjustRemainingGrams(50.0) }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Add,
-                                        contentDescription = "+50g",
-                                        modifier = Modifier.size(15.dp)
+                                    Text(
+                                        text = "+50g",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                     )
                                 }
                             }

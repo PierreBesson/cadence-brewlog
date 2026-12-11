@@ -33,6 +33,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -164,28 +167,38 @@ fun MeticulousImportSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !showPourOverTab,
-                        onClick = { showPourOverTab = false },
-                        label = { Text("Espresso (${history.size})") }
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val tabs = listOf(
+                        false to "Espresso (${history.size})",
+                        true to "Pour-Over (${pourOverHistory.size})"
                     )
-                    FilterChip(
-                        selected = showPourOverTab,
-                        onClick = { showPourOverTab = true },
-                        label = { Text("Pour-Over (${pourOverHistory.size})") }
-                    )
+                    tabs.forEachIndexed { idx, (isPourOver, label) ->
+                        SegmentedButton(
+                            selected = showPourOverTab == isPourOver,
+                            onClick = { showPourOverTab = isPourOver },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
                 }
                 if (!showPourOverTab && config.baseUrl.isNotBlank() && unimportedCount > 0) {
                     Button(
                         onClick = onImportAllShots,
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CloudDownload,

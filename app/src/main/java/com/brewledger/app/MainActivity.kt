@@ -63,11 +63,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -83,9 +87,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -966,109 +973,81 @@ fun BrewLedgerApp(
         }
     }
 
+    val topAppBarScrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
         topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = 8.dp)
-                    ) {
-                        if (selectedTab == BrewTab.BREW) {
-                            val isFilter = activeBrew.brewMode == BrewMode.FILTER
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (!isFilter) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { viewModel.setBrewMode(BrewMode.ESPRESSO) }
-                                    ) {
+            TopAppBar(
+                scrollBehavior = topAppBarScrollBehavior,
+                title = {
+                    val settingsTitle = when (strings.language) {
+                        AppLanguage.FRENCH -> "Réglages"
+                        AppLanguage.CHINESE -> "设置"
+                        else -> "Settings"
+                    }
+                    Text(
+                        text = when (selectedTab) {
+                            BrewTab.BREW -> "Cadence"
+                            BrewTab.LEDGER -> strings.titlePastBrews
+                            BrewTab.BEANS -> strings.tabBeans
+                            BrewTab.GUIDE -> settingsTitle
+                        },
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                actions = {
+                    if (selectedTab == BrewTab.BREW) {
+                        val isFilter = activeBrew.brewMode == BrewMode.FILTER
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            SegmentedButton(
+                                selected = !isFilter,
+                                onClick = { viewModel.setBrewMode(BrewMode.ESPRESSO) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                icon = {
+                                    SegmentedButtonDefaults.Icon(active = !isFilter) {
                                         Icon(
                                             imageVector = PortafilterIcon,
                                             contentDescription = strings.modeEspresso,
-                                            tint = if (!isFilter) MaterialTheme.colorScheme.onPrimary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .padding(horizontal = 7.dp, vertical = 5.dp)
-                                                .size(16.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isFilter) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { viewModel.setBrewMode(BrewMode.FILTER) }
-                                    ) {
+                                },
+                                label = {
+                                    Text(
+                                        text = strings.modeEspresso,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            SegmentedButton(
+                                selected = isFilter,
+                                onClick = { viewModel.setBrewMode(BrewMode.FILTER) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                icon = {
+                                    SegmentedButtonDefaults.Icon(active = isFilter) {
                                         Icon(
                                             imageVector = Icons.Filled.FilterAlt,
                                             contentDescription = strings.modeFilter,
-                                            tint = if (isFilter) MaterialTheme.colorScheme.onPrimary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .padding(horizontal = 7.dp, vertical = 5.dp)
-                                                .size(16.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
+                                },
+                                label = {
+                                    Text(
+                                        text = strings.modeFilter,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
                                 }
-                            }
-                        }
-
-                        // Coffee shop quick-log button (icon-only, left of title, visible on all views)
-                        IconButton(
-                            onClick = { showQuickCoffeeShopSheet = true },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = com.brewledger.app.ui.components.CoffeeShopLogoIcon,
-                                contentDescription = strings.locationCoffeeShop,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                },
-                title = {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        val settingsTitle = when (strings.language) {
-                            AppLanguage.FRENCH -> "Réglages"
-                            AppLanguage.CHINESE -> "设置"
-                            else -> "Settings"
-                        }
-                        Text(
-                            text = when (selectedTab) {
-                                BrewTab.BREW -> "Cadence"
-                                BrewTab.LEDGER -> strings.titlePastBrews
-                                BrewTab.BEANS -> strings.tabBeans
-                                BrewTab.GUIDE -> settingsTitle
-                            },
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        if (selectedTab == BrewTab.BREW) {
-                            Text(
-                                text = strings.brewModeLabel(activeBrew.brewMode),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                },
-                actions = {
                     IconButton(onClick = { showSyncSheet = true }) {
+                        val dialInColor = com.brewledger.app.ui.theme.semanticDialedInColor()
                         val (syncIcon, syncTint, badgeColor) = when {
                             !syncConfig.isAutoSyncEnabled -> Triple(
                                 Icons.Filled.CloudOff,
@@ -1084,8 +1063,8 @@ fun BrewLedgerApp(
                                 syncConfig.syncStatus == SyncStatus.SPREADSHEET_MISSING ||
                                 syncConfig.syncStatus == SyncStatus.ERROR -> Triple(
                                 Icons.Filled.CloudOff,
-                                ExtractionOverColor,
-                                ExtractionOverColor
+                                MaterialTheme.colorScheme.error,
+                                MaterialTheme.colorScheme.error
                             )
                             syncConfig.syncStatus == SyncStatus.OFFLINE_QUEUED || pendingSyncCount > 0 -> Triple(
                                 Icons.Filled.CloudQueue,
@@ -1094,7 +1073,7 @@ fun BrewLedgerApp(
                             )
                             else -> Triple(
                                 Icons.Filled.CloudDone,
-                                DialedInGreen,
+                                dialInColor,
                                 null
                             )
                         }
@@ -1113,15 +1092,16 @@ fun BrewLedgerApp(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 )
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 BrewTab.entries.forEach { tab ->
                     val settingsNavLabel = when (strings.language) {
@@ -1285,7 +1265,10 @@ fun BrewLedgerApp(
                 onOpenMeticulousImport = { showMeticulousImportSheet = true },
                 onRateMeticulousShot = viewModel::rateMeticulousShot,
                 observeShotTelemetry = viewModel::observeShotTelemetry,
-                modifier = Modifier.padding(innerPadding)
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             )
 
             BrewTab.BEANS -> BeansAndGearScreen(
@@ -1338,59 +1321,39 @@ fun BrewLedgerApp(
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
                 showSection = 0,
-                modifier = Modifier.padding(innerPadding)
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             )
 
             BrewTab.GUIDE -> Column(
                 modifier = Modifier
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
                     .fillMaxWidth()
             ) {
-                // Settings sub-tab switcher: Gear & Setup | Guide
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                // Settings sub-tab switcher: Gear & Setup | Guide (M3 SegmentedButton)
+                val subTabs = listOf(strings.subTabGearAndSetup, strings.tabGuide)
+                SingleChoiceSegmentedButtonRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            0 to strings.subTabGearAndSetup,
-                            1 to strings.tabGuide
-                        ).forEach { (idx, label) ->
-                            val selected = settingsSubTab == idx
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primary
-                                else androidx.compose.ui.graphics.Color.Transparent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { settingsSubTab = idx }
-                            ) {
-                                androidx.compose.foundation.layout.Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
-                                }
+                    subTabs.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = settingsSubTab == idx,
+                            onClick = { settingsSubTab = idx },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = subTabs.size),
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
                             }
-                        }
+                        )
                     }
                 }
 

@@ -236,11 +236,12 @@ fun LedgerHistoryScreen(
             .sortedByDescending { it.key }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // Compact Interactive Summary Strip (tap Dialed In / Favorites to filter directly)
         item {
             Row(
@@ -504,30 +505,7 @@ fun LedgerHistoryScreen(
                     }
                 }
 
-                // 3. Dialed In 1-Tap Toggle Chip
-                FilterChip(
-                    selected = uiState.filter == LedgerFilter.DIALED_IN,
-                    onClick = {
-                        onFilterChange(
-                            if (uiState.filter == LedgerFilter.DIALED_IN) LedgerFilter.ALL else LedgerFilter.DIALED_IN
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = if (uiState.filter == LedgerFilter.DIALED_IN) DialedInGreen
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = DialedInGreen.copy(alpha = 0.16f)
-                    ),
-                    label = { Text(strings.dialedInLabel, maxLines = 1) }
-                )
-
-                // 4. Location Dropdown Selector (Home / Coffee Shop / Meticulous)
+                // 3. Location Dropdown Selector (Home / Coffee Shop / Meticulous)
                 Box {
                     val activeLoc = uiState.locationFilter
                     FilterChip(
@@ -610,22 +588,6 @@ fun LedgerHistoryScreen(
                         label = { Text(strings.clearFiltersCta, maxLines = 1) }
                     )
                 }
-
-                if (meticulousEnabled) {
-                    FilterChip(
-                        selected = false,
-                        onClick = onOpenMeticulousImport,
-                        leadingIcon = {
-                            Icon(
-                                Icons.Filled.CloudDownload,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = { Text("Import", maxLines = 1) }
-                    )
-                }
             }
         }
 
@@ -691,6 +653,53 @@ fun LedgerHistoryScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+        }
+
+        ExtendedFloatingActionButton(
+            onClick = { showAddCoffeeShopSheet = true },
+            icon = {
+                Icon(
+                    imageVector = CoffeeShopLogoIcon,
+                    contentDescription = strings.locationCoffeeShop,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            text = { Text(strings.locationCoffeeShop, maxLines = 1) },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        )
+    }
+
+    if (showAddCoffeeShopSheet) {
+        val coffeeShops = remember(allBrews) {
+            allBrews
+                .filter { it.locationType == BrewLocationType.COFFEE_SHOP.name && it.locationName.isNotBlank() }
+                .map { it.locationName }
+                .distinct()
+                .take(10)
+        }
+        QuickCoffeeShopLogSheet(
+            recentCoffeeShops = coffeeShops,
+            onDismiss = { showAddCoffeeShopSheet = false },
+            onSave = { locationName, coffeeName, roaster, mode, drink, milk, extraction, isFavorite, notes, createdAt ->
+                onLogCoffeeShopDrink(
+                    locationName,
+                    coffeeName,
+                    roaster,
+                    mode,
+                    drink,
+                    milk,
+                    extraction,
+                    isFavorite,
+                    notes,
+                    createdAt
+                )
+                showAddCoffeeShopSheet = false
+            }
+        )
     }
 
     inspectedBrew?.let { entry ->
@@ -894,17 +903,14 @@ private fun SummaryMetricTile(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (selected) 1.2.dp else 1.dp,
-            color = if (selected) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-        )
+        border = if (selected) BorderStroke(1.2.dp, accentColor.copy(alpha = 0.65f)) else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -943,6 +949,7 @@ private fun BrewLedgerCard(
     val style = ShotStyle.fromNameOrDefault(brew.shotStyle)
     val drink = DrinkType.fromNameOrDefault(brew.drinkType)
     val milk = MilkType.fromNameOrDefault(brew.milkType)
+    val dialInColor = com.brewledger.app.ui.theme.semanticDialedInColor()
 
     Card(
         onClick = onClick,
@@ -951,10 +958,7 @@ private fun BrewLedgerCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        border = BorderStroke(
-            width = if (brew.isDialedIn) 1.5.dp else 1.dp,
-            color = if (brew.isDialedIn) DialedInGreen.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
-        )
+        border = if (brew.isDialedIn) BorderStroke(1.5.dp, dialInColor.copy(alpha = 0.6f)) else null
     ) {
         Column(
             modifier = Modifier
