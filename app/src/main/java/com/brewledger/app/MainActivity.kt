@@ -369,6 +369,7 @@ fun BrewLedgerApp(
     val meticulousPourOverHistory by viewModel.meticulousPourOverHistory.collectAsStateWithLifecycle()
     val filterAutoStartArmed by viewModel.filterAutoStartArmed.collectAsStateWithLifecycle()
     val meticulousShotPrepActive by viewModel.meticulousShotPrepActive.collectAsStateWithLifecycle()
+    val meticulousAutoBrewArmed by viewModel.meticulousAutoBrewArmed.collectAsStateWithLifecycle()
     val importedMeticulousShotIds by viewModel.importedMeticulousShotIds.collectAsStateWithLifecycle()
     val isLoadingMeticulous by viewModel.isLoadingMeticulous.collectAsStateWithLifecycle()
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
@@ -381,6 +382,7 @@ fun BrewLedgerApp(
 
     LaunchedEffect(
         meticulousShotPrepActive,
+        meticulousAutoBrewArmed,
         activeBrew.isTimerRunning,
         meticulousLiveState.status,
         meticulousLiveState.temperatureC,
@@ -391,7 +393,7 @@ fun BrewLedgerApp(
         activeBrew.temperatureCelsius
     ) {
         val isExtracting = meticulousLiveState.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.EXTRACTING
-        if (meticulousShotPrepActive && !activeBrew.isTimerRunning && !isExtracting) {
+        if ((meticulousShotPrepActive || meticulousAutoBrewArmed) && !activeBrew.isTimerRunning) {
             if (!preheatNotifStarted &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -418,7 +420,8 @@ fun BrewLedgerApp(
                         context = context,
                         profileName = profileName,
                         currentTempC = currentTemp,
-                        targetTempC = targetTemp
+                        targetTempC = targetTemp,
+                        autoBrewArmed = meticulousAutoBrewArmed
                     )
                 } else {
                     BrewTimerForegroundService.startPreheat(
@@ -426,7 +429,8 @@ fun BrewLedgerApp(
                         profileName = profileName,
                         currentTempC = currentTemp,
                         targetTempC = targetTemp,
-                        isReady = false
+                        isReady = false,
+                        autoBrewArmed = meticulousAutoBrewArmed
                     )
                 }
             } else if (isReady && !preheatReadyNotified) {
@@ -436,7 +440,8 @@ fun BrewLedgerApp(
                     context = context,
                     profileName = profileName,
                     currentTempC = currentTemp,
-                    targetTempC = targetTemp
+                    targetTempC = targetTemp,
+                        autoBrewArmed = meticulousAutoBrewArmed
                 )
             } else if (tempBucket != lastPreheatTempBucket) {
                 lastPreheatTempBucket = tempBucket
@@ -445,7 +450,8 @@ fun BrewLedgerApp(
                     profileName = profileName,
                     currentTempC = currentTemp,
                     targetTempC = targetTemp,
-                    isReady = isReady
+                    isReady = isReady,
+                    autoBrewArmed = meticulousAutoBrewArmed
                 )
             }
         } else if (preheatNotifStarted) {
@@ -702,9 +708,13 @@ fun BrewLedgerApp(
                     isAppResumed = true
                     viewModel.syncOnForegroundIfEnabled()
                 }
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                Lifecycle.Event.ON_PAUSE -> isAppResumed = false
+                Lifecycle.Event.ON_STOP -> {
                     isAppResumed = false
-                    viewModel.stopMeticulousMonitoring()
+                    // Keep the live socket when AutoBrew / preheat / extraction needs it with the screen off.
+                    if (!viewModel.shouldKeepMeticulousAliveInBackground()) {
+                        viewModel.stopMeticulousMonitoring()
+                    }
                 }
                 else -> Unit
             }
@@ -713,15 +723,20 @@ fun BrewLedgerApp(
         onDispose {
             isAppResumed = false
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopMeticulousMonitoring()
         }
     }
 
     // Keep live Meticulous socket active ONLY while app is foregrounded AND user is on the Brew tab
-    LaunchedEffect(isAppResumed, selectedTab, meticulousConfig.isEnabled, meticulousConfig.baseUrl) {
-        if (isAppResumed && selectedTab == BrewTab.BREW && meticulousConfig.isEnabled && meticulousConfig.baseUrl.isNotBlank()) {
+    LaunchedEffect(
+        isAppResumed, selectedTab, meticulousConfig.isEnabled, meticulousConfig.baseUrl,
+        meticulousAutoBrewArmed, meticulousShotPrepActive
+    ) {
+        val keepAlive = viewModel.shouldKeepMeticulousAliveInBackground()
+        if (((isAppResumed && selectedTab == BrewTab.BREW) || keepAlive) &&
+            meticulousConfig.isEnabled && meticulousConfig.baseUrl.isNotBlank()
+        ) {
             viewModel.startMeticulousMonitoringIfEnabled()
-        } else if (meticulousLiveState.status != com.brewledger.app.meticulous.MeticulousConnectionStatus.DISABLED &&
+        } else if (!keepAlive && meticulousLiveState.status != com.brewledger.app.meticulous.MeticulousConnectionStatus.DISABLED &&
             meticulousLiveState.status != com.brewledger.app.meticulous.MeticulousConnectionStatus.DISCONNECTED
         ) {
             viewModel.stopMeticulousMonitoring()
@@ -1007,13 +1022,11 @@ fun BrewLedgerApp(
                                 onClick = { viewModel.setBrewMode(BrewMode.ESPRESSO) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                                 icon = {
-                                    SegmentedButtonDefaults.Icon(active = !isFilter) {
-                                        Icon(
-                                            imageVector = PortafilterIcon,
-                                            contentDescription = strings.modeEspresso,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = PortafilterIcon,
+                                        contentDescription = strings.modeEspresso,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 },
                                 label = {
                                     Text(
@@ -1028,13 +1041,11 @@ fun BrewLedgerApp(
                                 onClick = { viewModel.setBrewMode(BrewMode.FILTER) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                                 icon = {
-                                    SegmentedButtonDefaults.Icon(active = isFilter) {
-                                        Icon(
-                                            imageVector = Icons.Filled.FilterAlt,
-                                            contentDescription = strings.modeFilter,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.FilterAlt,
+                                        contentDescription = strings.modeFilter,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 },
                                 label = {
                                     Text(
@@ -1145,6 +1156,8 @@ fun BrewLedgerApp(
                         isLoadingMeticulous = isLoadingMeticulous,
                         filterAutoStartArmed = filterAutoStartArmed,
                         meticulousShotPrepActive = meticulousShotPrepActive,
+                        meticulousAutoBrewArmed = meticulousAutoBrewArmed,
+                        onSetAutoBrewArmed = viewModel::setMeticulousAutoBrewArmed,
                         onPullLastMeticulousShot = { viewModel.pullLastShotFromMeticulous(silentIfEmpty = false) },
                         onPullLastPourOver = viewModel::pullLastPourOverFromMeticulous,
                         onOpenMeticulousImport = { showMeticulousImportSheet = true },

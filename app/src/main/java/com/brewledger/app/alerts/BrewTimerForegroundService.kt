@@ -52,6 +52,26 @@ class BrewTimerForegroundService : Service() {
     @Volatile
     private var isPreheatActive: Boolean = false
 
+    @Volatile
+    private var activeYieldGrams: Double = 0.0
+
+    @Volatile
+    private var activeTargetMaxSec: Double = 0.0
+
+    private var preheatJob: Job? = null
+
+    @Volatile
+    private var preheatProfileName: String = ""
+
+    @Volatile
+    private var preheatTargetTempC: Double = 93.0
+
+    @Volatile
+    private var preheatAutoBrew: Boolean = false
+
+    @Volatile
+    private var preheatReadyDispatched: Boolean = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,6 +85,8 @@ class BrewTimerForegroundService : Service() {
                 val pourCount = intent.getIntExtra(EXTRA_POUR_COUNT, 5)
                 val bloomSec = intent.getDoubleExtra(EXTRA_BLOOM_SEC, 18.0)
                 val targetMaxSec = intent.getDoubleExtra(EXTRA_TARGET_MAX_SEC, if (mode == BrewMode.FILTER) 180.0 else 32.0)
+                activeYieldGrams = yieldGrams
+                activeTargetMaxSec = targetMaxSec
                 val beanName = intent.getStringExtra(EXTRA_BEAN_NAME).orEmpty()
                 val phaseName = intent.getStringExtra(EXTRA_PHASE).orEmpty()
                 currentPhase = TimerPhase.entries.firstOrNull { it.name == phaseName }
@@ -112,17 +134,24 @@ class BrewTimerForegroundService : Service() {
                 val currentTempC = intent.getDoubleExtra(EXTRA_CURRENT_TEMP_C, 0.0)
                 val targetTempC = intent.getDoubleExtra(EXTRA_TARGET_TEMP_C, 93.0)
                 val isReady = intent.getBooleanExtra(EXTRA_PREHEAT_READY, false)
+                val autoBrew = intent.getBooleanExtra(EXTRA_AUTOBREW, false)
                 ensureChannels()
                 val app = application as BrewLedgerApplication
                 val language = app.languagePreferences.load()
+                if (intent.action == ACTION_START_PREHEAT) preheatReadyDispatched = isReady
+                preheatProfileName = profileName
+                preheatTargetTempC = targetTempC
+                preheatAutoBrew = autoBrew
                 val notif = buildPreheatNotification(
                     profileName = profileName,
                     currentTempC = currentTempC,
                     targetTempC = targetTempC,
                     isReady = isReady,
-                    language = language
+                    language = language,
+                    autoBrewArmed = autoBrew
                 )
                 isPreheatActive = true
+                startPreheatLoop()
                 if (!isTimerActive) {
                     if (intent.action == ACTION_START_PREHEAT) {
                         startForegroundCompat(NOTIF_ID_PREHEAT, notif)
@@ -140,26 +169,35 @@ class BrewTimerForegroundService : Service() {
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
                 val currentTempC = intent.getDoubleExtra(EXTRA_CURRENT_TEMP_C, 93.0)
                 val targetTempC = intent.getDoubleExtra(EXTRA_TARGET_TEMP_C, 93.0)
+                val autoBrew = intent.getBooleanExtra(EXTRA_AUTOBREW, false)
                 ensureChannels()
                 val app = application as BrewLedgerApplication
                 val language = app.languagePreferences.load()
                 val settings = app.alertPreferences.load()
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-                app.alertEngine.dispatch(
-                    event = BrewAlertEvent.MeticulousPreheatReady(profileName),
-                    settings = settings,
-                    language = language
-                )
+                if (!preheatReadyDispatched) {
+                    preheatReadyDispatched = true
+                    app.alertEngine.dispatch(
+                        event = BrewAlertEvent.MeticulousPreheatReady(profileName),
+                        settings = settings,
+                        language = language
+                    )
+                }
+                preheatProfileName = profileName
+                preheatTargetTempC = targetTempC
+                preheatAutoBrew = autoBrew
 
                 val ongoingReady = buildPreheatNotification(
                     profileName = profileName,
                     currentTempC = currentTempC,
                     targetTempC = targetTempC,
                     isReady = true,
-                    language = language
+                    language = language,
+                    autoBrewArmed = autoBrew
                 )
                 isPreheatActive = true
+                startPreheatLoop()
                 if (!isTimerActive) {
                     startForegroundCompat(NOTIF_ID_PREHEAT, ongoingReady)
                 } else {
@@ -175,6 +213,8 @@ class BrewTimerForegroundService : Service() {
 
             ACTION_STOP_PREHEAT -> {
                 isPreheatActive = false
+                preheatJob?.cancel()
+                preheatJob = null
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 runCatching {
                     nm.cancel(NOTIF_ID_PREHEAT)
@@ -191,6 +231,149 @@ class BrewTimerForegroundService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun finishPreheatFromLoop() {
+        isPreheatActive = false
+        preheatJob = null
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching {
+            nm.cancel(NOTIF_ID_PREHEAT)
+            nm.cancel(NOTIF_ID_PREHEAT_READY)
+        }
+        if (!isTimerActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    /**
+     * Keeps the preheat / AutoBrew / extraction card live straight from the Meticulous monitor,
+     * so progress keeps updating (and AutoBrew stays visible) while the phone is asleep.
+     */
+    private fun startPreheatLoop() {
+        if (preheatJob?.isActive == true) return
+        val app = application as BrewLedgerApplication
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        preheatJob = serviceScope.launch {
+            var sawExtracting = false
+            var offlineTicks = 0
+            val startedAt = SystemClock.elapsedRealtime()
+            while (isActive && isPreheatActive) {
+                delay(1_000L)
+                if (!isActive || !isPreheatActive) break
+                val live = app.meticulousLiveMonitor.liveState.value
+                val extracting = live.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.EXTRACTING
+                val connected = extracting ||
+                    live.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.CONNECTED
+                if (connected) offlineTicks = 0 else offlineTicks++
+                if (extracting) {
+                    sawExtracting = true
+                } else if (sawExtracting) {
+                    finishPreheatFromLoop()
+                    break
+                }
+                if (offlineTicks > 60 || SystemClock.elapsedRealtime() - startedAt > 20 * 60_000L) {
+                    finishPreheatFromLoop()
+                    break
+                }
+                if (!connected || isTimerActive) continue
+
+                val language = app.languagePreferences.load()
+                val target = live.targetTempC ?: preheatTargetTempC
+                val mState = live.machineState.lowercase(java.util.Locale.ROOT)
+                val sName = live.stageName.lowercase(java.util.Locale.ROOT)
+                val isReady = mState.contains("click") || mState.contains("ready") ||
+                    sName.contains("click") || sName.contains("ready") ||
+                    (live.temperatureC > 40.0 && live.temperatureC >= target - 0.8)
+                if (isReady && !preheatReadyDispatched && !extracting) {
+                    preheatReadyDispatched = true
+                    app.alertEngine.dispatch(
+                        event = BrewAlertEvent.MeticulousPreheatReady(
+                            live.activeProfileName.ifBlank { preheatProfileName }
+                        ),
+                        settings = app.alertPreferences.load(),
+                        language = language
+                    )
+                    postPreheatReadyNotification(
+                        notificationManager = nm,
+                        profileName = live.activeProfileName.ifBlank { preheatProfileName },
+                        currentTempC = live.temperatureC,
+                        language = language
+                    )
+                }
+                val notif = if (extracting) {
+                    buildMeticulousExtractionNotification(live, language)
+                } else {
+                    buildPreheatNotification(
+                        profileName = live.activeProfileName.ifBlank { preheatProfileName },
+                        currentTempC = live.temperatureC,
+                        targetTempC = target,
+                        isReady = isReady,
+                        language = language,
+                        autoBrewArmed = preheatAutoBrew
+                    )
+                }
+                runCatching { nm.notify(NOTIF_ID_PREHEAT, notif) }
+            }
+        }
+    }
+
+    private fun tr(language: AppLanguage, en: String, fr: String, zh: String): String = when (language) {
+        AppLanguage.FRENCH -> fr
+        AppLanguage.CHINESE -> zh
+        AppLanguage.ENGLISH -> en
+    }
+
+    private fun liveSnapshot(): com.brewledger.app.meticulous.MeticulousLiveState? {
+        val live = (application as? BrewLedgerApplication)?.meticulousLiveMonitor?.liveState?.value ?: return null
+        val ok = live.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.CONNECTED ||
+            live.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.EXTRACTING
+        return if (ok) live else null
+    }
+
+    private fun buildMeticulousExtractionNotification(
+        live: com.brewledger.app.meticulous.MeticulousLiveState,
+        language: AppLanguage
+    ): Notification {
+        val openPending = PendingIntent.getActivity(
+            this,
+            REQ_OPEN_APP,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val yieldG = activeYieldGrams
+        val pct = if (yieldG > 0.0) {
+            ((live.weightGrams / yieldG) * 100.0).toInt().coerceIn(0, 100)
+        } else 0
+        val telemetry = "${String.format(java.util.Locale.US, "%.1f", live.pressureBar)} bar • " +
+            "${String.format(java.util.Locale.US, "%.1f", live.flowMlPerSec)} mL/s • " +
+            BrewMath.formatTemp(live.temperatureC)
+        val weightLine = if (yieldG > 0.0) {
+            "${BrewMath.formatGrams(live.weightGrams)} / ${BrewMath.formatGrams(yieldG)}"
+        } else BrewMath.formatGrams(live.weightGrams)
+        val title = "Meticulous • " + tr(language, "Extracting", "Extraction", "萃取中") +
+            " " + BrewMath.formatSeconds(live.elapsedSeconds)
+        val big = buildString {
+            if (live.activeProfileName.isNotBlank()) appendLine(live.activeProfileName)
+            if (live.stageName.isNotBlank()) appendLine("▶ ${live.stageName}")
+            appendLine(telemetry)
+            append(weightLine)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ONGOING)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText("$weightLine • $telemetry")
+            .setSubText(if (yieldG > 0.0) "$pct%" else null)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(big))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, pct, yieldG <= 0.0)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(openPending)
+            .build()
     }
 
     private fun startForegroundCompat(notificationId: Int, notification: Notification) {
@@ -373,40 +556,116 @@ class BrewTimerForegroundService : Service() {
             if (beanName.isNotBlank()) append(" • $beanName")
         }
 
-        val contentText = if (mode == BrewMode.FILTER) {
-            val next = schedule.firstOrNull { it.startSeconds > elapsedSec }
-            if (next != null) {
-                val rem = kotlin.math.ceil(next.startSeconds - elapsedSec).toInt().coerceAtLeast(0)
-                when (language) {
-                    AppLanguage.FRENCH -> "Prochain : Versement ${next.number} (${next.targetGrams}g) dans ${rem}s"
-                    AppLanguage.CHINESE -> "下一段：第 ${next.number} 段 (${next.targetGrams}g) · 还有 ${rem}s"
-                    AppLanguage.ENGLISH -> "Next: Pour ${next.number} (${next.targetGrams}g) in ${rem}s"
-                }
-            } else {
-                when (language) {
-                    AppLanguage.FRENCH -> "Écoulement en cours…"
-                    AppLanguage.CHINESE -> "正在滴滤下水…"
-                    AppLanguage.ENGLISH -> "Drawdown in progress…"
-                }
-            }
-        } else {
-            when (language) {
-                AppLanguage.FRENCH -> if (currentPhase == TimerPhase.PRE_INFUSION) "Pré-infusion en cours" else "Extraction en cours"
-                AppLanguage.CHINESE -> if (currentPhase == TimerPhase.PRE_INFUSION) "预浸泡中" else "萃取中"
-                AppLanguage.ENGLISH -> if (currentPhase == TimerPhase.PRE_INFUSION) "Blooming" else "Extracting"
-            }
-        }
-
+        val live = liveSnapshot()
         val finishActionLabel = when (language) {
             AppLanguage.FRENCH -> "Terminer"
             AppLanguage.CHINESE -> "完成萃取"
             AppLanguage.ENGLISH -> "Finish Brew"
         }
 
+        val contentText: String
+        val bigText: String
+        val subText: String?
+        val progressPct: Int
+
+        if (mode == BrewMode.FILTER) {
+            val total = schedule.size
+            val active = schedule.lastOrNull { it.startSeconds <= elapsedSec }
+            val next = schedule.firstOrNull { it.startSeconds > elapsedSec }
+            val rem = next?.let { kotlin.math.ceil(it.startSeconds - elapsedSec).toInt().coerceAtLeast(0) }
+            val waterTarget = if (activeYieldGrams > 0.0) activeYieldGrams else schedule.lastOrNull()?.targetGrams?.toDouble() ?: 0.0
+            val stepLabel = active?.let {
+                if (it.number == 1) tr(language, "Bloom", "Bloom", "闷蒸") +
+                    " P1/$total" else tr(language, "Pour", "Versement", "注水") + " P${it.number}/$total"
+            }
+            val weightPart = live?.let {
+                "${BrewMath.formatGrams(it.weightGrams)} / ${BrewMath.formatGrams(waterTarget)}"
+            }
+            val nextPart = if (next != null && rem != null) {
+                tr(language, "Next P${next.number} (${next.targetGrams}g) in ${rem}s",
+                    "Prochain P${next.number} (${next.targetGrams}g) dans ${rem}s",
+                    "下一段 P${next.number} (${next.targetGrams}g) · ${rem}s")
+            } else {
+                tr(language, "Drawdown in progress…", "Écoulement en cours…", "正在滴滤下水…")
+            }
+            contentText = buildString {
+                append(stepLabel ?: tr(language, "Get ready", "Préparation", "准备"))
+                if (active != null) append(" → ${active.targetGrams}g")
+                if (weightPart != null) append(" • $weightPart")
+                append(" • ")
+                append(nextPart)
+            }
+            val track = schedule.joinToString(" · ") {
+                when {
+                    active == null -> "•P${it.number}"
+                    it.number < active.number -> "✓P${it.number}"
+                    it.number == active.number -> "▶P${it.number}"
+                    else -> "•P${it.number}"
+                }
+            }
+            bigText = buildString {
+                if (active != null) {
+                    appendLine("▶ $stepLabel → ${active.targetGrams}g (+${active.deltaGrams}g)")
+                }
+                if (live != null) {
+                    appendLine(
+                        tr(language, "Scale", "Balance", "秤") + " $weightPart • " +
+                            String.format(java.util.Locale.US, "%.1f", live.flowMlPerSec) + " g/s"
+                    )
+                }
+                appendLine(nextPart)
+                append(track)
+            }
+            subText = active?.let { "P${it.number}/$total" }
+            progressPct = if (live != null && waterTarget > 0.0) {
+                ((live.weightGrams / waterTarget) * 100.0).toInt().coerceIn(0, 100)
+            } else {
+                val max = if (activeTargetMaxSec > 0.0) activeTargetMaxSec else 180.0
+                ((elapsedSec / max) * 100.0).toInt().coerceIn(0, 100)
+            }
+        } else {
+            val phaseText = if (currentPhase == TimerPhase.PRE_INFUSION) {
+                tr(language, "Blooming", "Pré-infusion en cours", "预浸泡中")
+            } else {
+                tr(language, "Extracting", "Extraction en cours", "萃取中")
+            }
+            val yieldG = activeYieldGrams
+            val extracting = live?.status == com.brewledger.app.meticulous.MeticulousConnectionStatus.EXTRACTING
+            val weightPart = if (live != null && extracting) {
+                if (yieldG > 0.0) "${BrewMath.formatGrams(live.weightGrams)} / ${BrewMath.formatGrams(yieldG)}"
+                else BrewMath.formatGrams(live.weightGrams)
+            } else null
+            val telemetry = if (live != null && extracting) {
+                String.format(java.util.Locale.US, "%.1f bar • %.1f mL/s • ", live.pressureBar, live.flowMlPerSec) +
+                    BrewMath.formatTemp(live.temperatureC)
+            } else null
+            contentText = listOfNotNull(phaseText, weightPart, telemetry).joinToString(" • ")
+            bigText = buildString {
+                appendLine("▶ $phaseText")
+                if (weightPart != null) appendLine(weightPart)
+                if (telemetry != null) appendLine(telemetry)
+                if (live != null && extracting && live.stageName.isNotBlank()) appendLine(live.stageName)
+                append(
+                    tr(language, "Time", "Temps", "时间") + " ${BrewMath.formatSeconds(elapsedSec)}" +
+                        if (activeTargetMaxSec > 0.0) " / ${BrewMath.formatSeconds(activeTargetMaxSec)}" else ""
+                )
+            }.trimEnd()
+            subText = phaseText
+            progressPct = if (live != null && extracting && yieldG > 0.0) {
+                ((live.weightGrams / yieldG) * 100.0).toInt().coerceIn(0, 100)
+            } else {
+                val max = if (activeTargetMaxSec > 0.0) activeTargetMaxSec else 32.0
+                ((elapsedSec / max) * 100.0).toInt().coerceIn(0, 100)
+            }
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(contentText)
+            .setSubText(subText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setProgress(100, progressPct, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
@@ -470,7 +729,8 @@ class BrewTimerForegroundService : Service() {
         currentTempC: Double,
         targetTempC: Double,
         isReady: Boolean,
-        language: AppLanguage
+        language: AppLanguage,
+        autoBrewArmed: Boolean = false
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -561,10 +821,18 @@ class BrewTimerForegroundService : Service() {
             AppLanguage.ENGLISH -> "Dismiss"
         }
 
+        val autoBrewLabel = tr(language, "AutoBrew ON — starts when hot", "AutoBrew activé — démarre à température", "自动萃取已开启 — 升温后自动开始")
+        val bigBody = buildString {
+            append(body)
+            if (autoBrewArmed && !isReady) append("\n⚡ $autoBrewLabel")
+            if (autoBrewArmed && isReady) append("\n⚡ AutoBrew")
+        }
         return NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(if (autoBrewArmed) "⚡ AutoBrew • $body" else body)
+            .setSubText(if (autoBrewArmed) "AutoBrew ON" else null)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigBody))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, progressPct, !isReady && currentTempC <= 1.0)
@@ -701,6 +969,7 @@ class BrewTimerForegroundService : Service() {
         private const val EXTRA_CURRENT_TEMP_C = "extra_current_temp_c"
         private const val EXTRA_TARGET_TEMP_C = "extra_target_temp_c"
         private const val EXTRA_PREHEAT_READY = "extra_preheat_ready"
+        private const val EXTRA_AUTOBREW = "extra_autobrew"
 
         private const val CHANNEL_ONGOING = "cadence_brew_timer_ongoing"
         private const val CHANNEL_STEP = "cadence_brew_step_cues"
@@ -857,7 +1126,8 @@ class BrewTimerForegroundService : Service() {
             profileName: String,
             currentTempC: Double,
             targetTempC: Double,
-            isReady: Boolean = false
+            isReady: Boolean = false,
+            autoBrewArmed: Boolean = false
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_START_PREHEAT
@@ -865,6 +1135,7 @@ class BrewTimerForegroundService : Service() {
                 putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
                 putExtra(EXTRA_PREHEAT_READY, isReady)
+                putExtra(EXTRA_AUTOBREW, autoBrewArmed)
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
@@ -874,7 +1145,8 @@ class BrewTimerForegroundService : Service() {
             profileName: String,
             currentTempC: Double,
             targetTempC: Double,
-            isReady: Boolean
+            isReady: Boolean,
+            autoBrewArmed: Boolean = false
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_UPDATE_PREHEAT
@@ -882,6 +1154,7 @@ class BrewTimerForegroundService : Service() {
                 putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
                 putExtra(EXTRA_PREHEAT_READY, isReady)
+                putExtra(EXTRA_AUTOBREW, autoBrewArmed)
             }
             runCatching { context.startService(intent) }
         }
@@ -890,10 +1163,12 @@ class BrewTimerForegroundService : Service() {
             context: Context,
             profileName: String,
             currentTempC: Double,
-            targetTempC: Double
+            targetTempC: Double,
+            autoBrewArmed: Boolean = false
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_PREHEAT_READY
+                putExtra(EXTRA_AUTOBREW, autoBrewArmed)
                 putExtra(EXTRA_PROFILE_NAME, profileName)
                 putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)

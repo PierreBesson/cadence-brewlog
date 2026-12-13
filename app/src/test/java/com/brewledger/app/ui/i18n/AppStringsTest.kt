@@ -22,5 +22,10 @@ class AppStringsTest {
             assertTrue(s.sinceBrewPrefix.isNotBlank())
         }
         assertEquals("AutoExtraction", stringsForLanguage(AppLanguage.FRENCH).meticulousAutoBrew)
+        AppLanguage.entries.forEach { lang ->
+            val st = stringsForLanguage(lang)
+            assertTrue(st.filterSwirlRitualTitle.isNotBlank())
+            assertTrue(!st.filterSwirlRitualBody.lowercase().contains("stir"))
+        }
     }
 }

@@ -782,6 +782,28 @@ fun BeansAndGearScreen(
         } else {
         // === GEAR & SETUP SUB-TAB ===
 
+        // Opt-In Meticulous Espresso Integration (collapsed to a single switch when disabled)
+        item(key = "meticulous-integration") {
+            MeticulousSettingsCard(
+                config = meticulousConfig,
+                liveState = meticulousLiveState,
+                discoveredMachines = discoveredMachines,
+                isScanning = isScanningMachines,
+                isLoading = isLoadingMeticulous,
+                testMessage = meticulousTestMessage,
+                onToggleEnabled = onToggleMeticulousEnabled,
+                onToggleAutoFill = onToggleMeticulousAutoFill,
+                onSaveUrl = onSaveMeticulousUrl,
+                onTestConnection = onTestMeticulousConnection,
+                onStartScan = onStartMeticulousScan,
+                onStopScan = onStopMeticulousScan,
+                onSyncProfiles = onSyncMeticulousProfiles,
+                onCreatePourOverProfile = onCreateCadencePourOverProfile,
+                onOpenImport = onOpenMeticulousImport,
+                onPickShotFile = onPickMeticulousShotFile
+            )
+        }
+
         // Appearance (Light / Dark) card (moved out of top bar for calmer header)
         item {
             Card(
@@ -789,7 +811,7 @@ fun BeansAndGearScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Row(
                     modifier = Modifier
@@ -841,7 +863,7 @@ fun BeansAndGearScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier
@@ -1017,28 +1039,6 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Opt-In Meticulous Espresso Integration (collapsed to a single switch when disabled)
-        item(key = "meticulous-integration") {
-            MeticulousSettingsCard(
-                config = meticulousConfig,
-                liveState = meticulousLiveState,
-                discoveredMachines = discoveredMachines,
-                isScanning = isScanningMachines,
-                isLoading = isLoadingMeticulous,
-                testMessage = meticulousTestMessage,
-                onToggleEnabled = onToggleMeticulousEnabled,
-                onToggleAutoFill = onToggleMeticulousAutoFill,
-                onSaveUrl = onSaveMeticulousUrl,
-                onTestConnection = onTestMeticulousConnection,
-                onStartScan = onStartMeticulousScan,
-                onStopScan = onStopMeticulousScan,
-                onSyncProfiles = onSyncMeticulousProfiles,
-                onCreatePourOverProfile = onCreateCadencePourOverProfile,
-                onOpenImport = onOpenMeticulousImport,
-                onPickShotFile = onPickMeticulousShotFile
-            )
-        }
-
         // Filter Pour Schedule Editor
         item(key = "pour-schedule-editor") {
             Spacer(Modifier.height(6.dp))
@@ -1054,7 +1054,7 @@ fun BeansAndGearScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier
@@ -1958,7 +1958,7 @@ private fun BeanEditorSheet(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier
@@ -2460,7 +2460,7 @@ private fun MeticulousSettingsCard(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    border = null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
@@ -2606,7 +2606,7 @@ private fun AppSettingsCard(appSettings: AppSettingsUi) {
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = null
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(

@@ -774,7 +774,7 @@ private fun TimelineDayHeader(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -1452,7 +1452,7 @@ private fun BrewDetailSheet(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = null
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1534,7 +1534,8 @@ private fun BrewDetailSheet(
                 if (isAnalyzingDetail || detailAiAnalysis != null) {
                     AiShotAnalysisCard(
                         analysis = detailAiAnalysis,
-                        isAnalyzing = isAnalyzingDetail
+                        isAnalyzing = isAnalyzingDetail,
+                        isFilterBrew = isFilter
                     )
                 }
             }
@@ -1543,7 +1544,7 @@ private fun BrewDetailSheet(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier
@@ -1700,7 +1701,7 @@ private fun BrewDetailSheet(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2531,7 +2532,7 @@ private fun ShotCompareSheet(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier

@@ -147,4 +147,54 @@ class GeminiNanoShotAnalyzerTest {
         assertTrue(prompt.contains("Verified phase & physics diagnostics:"))
         assertTrue(prompt.contains("ANOMALY:"))
     }
+
+    private fun filterSamples(): String {
+        // bloom 50g by 0:10, wait, pour to 120g, pour to 200g with steady kettle flow
+        val pts = StringBuilder("[")
+        var t = 0.0
+        var w = 0.0
+        fun add() { pts.append("""{"t":$t,"p":0.0,"f":0.0,"w":$w},""") }
+        while (t < 10.0) { add(); t += 1.0; w += 5.0 }
+        while (t < 40.0) { add(); t += 1.0 }
+        while (t < 60.0) { add(); t += 1.0; w += 4.0 }
+        while (t < 90.0) { add(); t += 1.0 }
+        pts.setLength(pts.length - 1)
+        pts.append("]")
+        return pts.toString()
+    }
+
+    @Test
+    fun filterPromptDescribesKettlePouringNotEspressoPhysics() {
+        val telemetry = ShotTelemetryEntity(
+            brewEntryId = 0L,
+            profileName = "Pour-Over",
+            samplesJson = filterSamples(),
+            peakPressureBar = 0.0,
+            peakFlowMlPerSec = 0.0
+        )
+        val prompt = ShotCurveAnalysisParser.buildPrompt(
+            telemetry = telemetry,
+            brewMode = BrewMode.FILTER,
+            doseGrams = 12.0,
+            yieldGrams = 200.0,
+            timeSeconds = 90.0,
+            temperatureC = 92.0,
+            grindSize = "19",
+            roastLevel = null,
+            language = AppLanguage.ENGLISH
+        )
+        assertTrue(prompt.contains("kettle", ignoreCase = true))
+    }
+
+    @Test
+    fun filterParseOverridesEspressoVocabulary() {
+        val raw = """{"verdict":"ON_TARGET","summary":"Slight channeling at 9 bar through the puck.","recommendation":"Grind coarser to avoid channeling."}"""
+        val parsed = ShotCurveAnalysisParser.parseResponse(raw, isFilter = true)
+        if (parsed != null) {
+            val text = (parsed.summary + " " + parsed.recommendation).lowercase()
+            assertTrue(!text.contains("channel"))
+            assertTrue(!text.contains("puck"))
+            assertTrue(!text.contains(" bar"))
+        }
+    }
 }

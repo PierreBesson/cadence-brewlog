@@ -228,6 +228,9 @@ class BrewLedgerViewModel(
     private val _meticulousShotPrepActive = MutableStateFlow(false)
     val meticulousShotPrepActive: StateFlow<Boolean> = _meticulousShotPrepActive.asStateFlow()
 
+    private val _meticulousAutoBrewArmed = MutableStateFlow(false)
+    val meticulousAutoBrewArmed: StateFlow<Boolean> = _meticulousAutoBrewArmed.asStateFlow()
+
     private val _importedMeticulousShotIds = MutableStateFlow<Set<String>>(emptySet())
     val importedMeticulousShotIds: StateFlow<Set<String>> = _importedMeticulousShotIds.asStateFlow()
 
@@ -333,6 +336,7 @@ class BrewLedgerViewModel(
             viewModelScope.launch {
                 monitor.shotCompletedEvents.collect {
                     _meticulousShotPrepActive.value = false
+                    _meticulousAutoBrewArmed.value = false
                     if (suppressNextMeticulousShotPull) {
                         suppressNextMeticulousShotPull = false
                         return@collect
@@ -351,6 +355,22 @@ class BrewLedgerViewModel(
                     val isConnected = live.status == MeticulousConnectionStatus.CONNECTED ||
                         live.status == MeticulousConnectionStatus.EXTRACTING
                     if (!isConnected) return@collect
+
+                    if (live.status == MeticulousConnectionStatus.EXTRACTING) {
+                        _meticulousAutoBrewArmed.value = false
+                    } else if (_meticulousAutoBrewArmed.value && active.brewMode == BrewMode.ESPRESSO) {
+                        // Background AutoBrew: start extraction once the machine is hot, even if the phone is asleep.
+                        val m = live.machineState.lowercase(Locale.ROOT)
+                        val sn = live.stageName.lowercase(Locale.ROOT)
+                        val target = live.targetTempC ?: active.temperatureCelsius
+                        val ready = m.contains("click") || m.contains("ready") ||
+                            sn.contains("click") || sn.contains("ready") ||
+                            (live.temperatureC > 40.0 && (target - live.temperatureC) <= 0.8)
+                        if (ready) {
+                            _meticulousAutoBrewArmed.value = false
+                            pushToBrewMeticulous()
+                        }
+                    }
 
                     // One-tap / long-press on Meticulous dial with "Cadence Pour-Over" profile:
                     // start Filter brew on phone immediately without requiring arming, and stop
@@ -1659,7 +1679,19 @@ class BrewLedgerViewModel(
     private fun isMeticulousKeepAwakeActive(): Boolean =
         _activeBrew.value.isTimerRunning ||
             _filterAutoStartArmed.value ||
-            _meticulousShotPrepActive.value
+            _meticulousShotPrepActive.value ||
+            _meticulousAutoBrewArmed.value
+
+    fun setMeticulousAutoBrewArmed(armed: Boolean) {
+        _meticulousAutoBrewArmed.value = armed
+        if (armed) _meticulousShotPrepActive.value = true
+    }
+
+    fun shouldKeepMeticulousAliveInBackground(): Boolean =
+        _activeBrew.value.isTimerRunning ||
+            _meticulousShotPrepActive.value ||
+            _meticulousAutoBrewArmed.value ||
+            meticulousLiveState.value.status == MeticulousConnectionStatus.EXTRACTING
 
     fun notifyMeticulousUserActivity() {
         meticulousMonitor?.notifyUserActivity()
@@ -2274,6 +2306,7 @@ class BrewLedgerViewModel(
 
     fun pushToBrewMeticulous() {
         val baseUrl = meticulousConfig.value.baseUrl
+        _meticulousAutoBrewArmed.value = false
         if (baseUrl.isBlank()) return
         viewModelScope.launch {
             _isLoadingMeticulous.value = true
@@ -2291,6 +2324,7 @@ class BrewLedgerViewModel(
     fun stopMeticulousShot() {
         val baseUrl = meticulousConfig.value.baseUrl
         _meticulousShotPrepActive.value = false
+        _meticulousAutoBrewArmed.value = false
         if (baseUrl.isBlank()) return
         viewModelScope.launch {
             meticulousApiClient.executeAction(baseUrl, "stop").onFailure { err ->
@@ -2301,6 +2335,7 @@ class BrewLedgerViewModel(
 
     fun cancelMeticulousShotPrep() {
         _meticulousShotPrepActive.value = false
+        _meticulousAutoBrewArmed.value = false
     }
 
     fun applyMeasuredWeightToDose() {

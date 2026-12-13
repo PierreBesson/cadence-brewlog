@@ -279,7 +279,7 @@ fun GoogleSyncSheet(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = null,
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Row(
@@ -420,7 +420,7 @@ fun GoogleSyncSheet(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = null,
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
@@ -663,7 +663,7 @@ fun GoogleSyncSheet(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = null,
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
@@ -800,7 +800,7 @@ fun GoogleSyncSheet(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = null
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),

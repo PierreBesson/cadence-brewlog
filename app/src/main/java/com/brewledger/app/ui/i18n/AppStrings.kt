@@ -113,6 +113,8 @@ interface AppStrings {
     val editLabel: String
     val stirRitualTitle: String
     val stirRitualBody: String
+    val filterSwirlRitualTitle: String
+    val filterSwirlRitualBody: String
     val dismissLabel: String
     val extractionAndTasteTitle: String
     val applyNextBrew: String
@@ -488,6 +490,8 @@ object EnglishStrings : AppStrings {
     override val editLabel = "Edit"
     override val stirRitualTitle = "Stir & Let Cool"
     override val stirRitualBody = "Give the cup a thorough stir and taste as it cools — florals and sweetness open up around 50–60°C."
+    override val filterSwirlRitualTitle = "Gentle Swirl & Let Cool"
+    override val filterSwirlRitualBody = "Just give the carafe or cup a gentle swirl and taste as it cools — aromatics and sweetness open up around 50–60°C."
     override val dismissLabel = "Got it"
     override val extractionAndTasteTitle = "EXTRACTION & TASTE"
     override val applyNextBrew = "Apply for next brew"
@@ -803,6 +807,8 @@ object FrenchStrings : AppStrings {
     override val editLabel = "Modifier"
     override val stirRitualTitle = "Mélanger & Laisser tiédir"
     override val stirRitualBody = "Mélangez bien la tasse et goûtez en refroidissant — les notes florales et la douceur s'ouvrent vers 50–60°C."
+    override val filterSwirlRitualTitle = "Tourbillonner légèrement & Laisser tiédir"
+    override val filterSwirlRitualBody = "Faites simplement tourner légèrement la carafe ou la tasse (sans mélanger) et goûtez en refroidissant — les arômes s'ouvrent vers 50–60°C."
     override val dismissLabel = "Compris"
     override val extractionAndTasteTitle = "EXTRACTION & GOÛT"
     override val applyNextBrew = "Appliquer pour la prochaine"
@@ -1118,6 +1124,8 @@ object ChineseStrings : AppStrings {
     override val editLabel = "编辑"
     override val stirRitualTitle = "搅拌并稍作降温"
     override val stirRitualBody = "充分搅拌咖啡液，随温度下降品尝 —— 50–60°C 时花香与甜感会明显展开。"
+    override val filterSwirlRitualTitle = "轻轻摇匀并稍作降温"
+    override val filterSwirlRitualBody = "只需轻轻晃动分享壶或咖啡杯即可（无需搅拌），随温度下降品尝 —— 50–60°C 时香气与甜感会明显展开。"
     override val dismissLabel = "知道了"
     override val extractionAndTasteTitle = "萃取与风味评价"
     override val applyNextBrew = "应用到下一次冲煮"

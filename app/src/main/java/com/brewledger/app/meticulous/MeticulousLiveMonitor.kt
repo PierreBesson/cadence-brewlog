@@ -58,6 +58,8 @@ class MeticulousLiveMonitor(
     private val sessionGeneration = AtomicLong(0L)
     private var monitorJob: Job? = null
     @Volatile
+    private var activeBaseUrl: String? = null
+    @Volatile
     private var activeWebSocket: WebSocket? = null
     @Volatile
     private var wasExtracting: Boolean = false
@@ -85,15 +87,25 @@ class MeticulousLiveMonitor(
         isKeepAwakeActive: () -> Boolean = { false },
         idleTimeoutMillis: Long = DEFAULT_IDLE_TIMEOUT_MILLIS
     ) {
-        stop()
-        val generation = sessionGeneration.incrementAndGet()
         val validBase = apiClient.normalizeAndValidateBaseUrl(baseUrl).getOrElse { err ->
+            stop()
             _liveState.value = MeticulousLiveState(
                 status = MeticulousConnectionStatus.ERROR,
                 errorMessage = err.message
             )
             return
         }
+        // Already live on the same machine: keep the socket (no teardown, no CONNECTING flash).
+        val st = _liveState.value.status
+        if (monitorJob?.isActive == true && activeBaseUrl == validBase && activeWebSocket != null &&
+            (st == MeticulousConnectionStatus.CONNECTED || st == MeticulousConnectionStatus.EXTRACTING)
+        ) {
+            notifyUserActivity()
+            return
+        }
+        stop()
+        activeBaseUrl = validBase
+        val generation = sessionGeneration.incrementAndGet()
 
         lastActivityMillis = System.currentTimeMillis()
         lastObservedWeightGrams = 0.0
@@ -117,6 +129,8 @@ class MeticulousLiveMonitor(
                     activeProfileName = loadedProfileName.ifBlank { _liveState.value.activeProfileName },
                     errorMessage = null
                 )
+            } else {
+                _liveState.value = _liveState.value.copy(status = MeticulousConnectionStatus.DISCONNECTED)
             }
             lastObservedShotId = apiClient.getLastShot(validBase).getOrNull()?.id
             if (!isActive || sessionGeneration.get() != generation) return@launch
@@ -207,6 +221,7 @@ class MeticulousLiveMonitor(
         sessionGeneration.incrementAndGet()
         monitorJob?.cancel()
         monitorJob = null
+        activeBaseUrl = null
         teardownSockets()
         wasExtracting = false
         _liveState.value = MeticulousLiveState(

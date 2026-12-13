@@ -186,6 +186,8 @@ data class BrewMeticulousUi(
     val isLoadingMeticulous: Boolean = false,
     val filterAutoStartArmed: Boolean = false,
     val meticulousShotPrepActive: Boolean = false,
+    val meticulousAutoBrewArmed: Boolean = false,
+    val onSetAutoBrewArmed: (Boolean) -> Unit = {},
     val onPullLastMeticulousShot: () -> Unit = {},
     val onPullLastPourOver: () -> Unit = {},
     val onOpenMeticulousImport: () -> Unit = {},
@@ -425,7 +427,7 @@ fun BrewTrackerScreen(
 
     val selectedDiagnosis = TasteDiagnosis.fromExtraction(state.extractionLevel)
     val hasAiAdjustment = aiCurveAnalysis != null &&
-        aiCurveAnalysis?.verdict != com.brewledger.app.meticulous.GrindVerdict.ON_TARGET
+        aiCurveAnalysis?.verdict?.isPositive == false
     var saveNextBrewReminder by remember(state.brewStep, selectedDiagnosis, hasAiAdjustment) {
         mutableStateOf(selectedDiagnosis != TasteDiagnosis.BALANCED || hasAiAdjustment)
     }
@@ -995,6 +997,8 @@ private fun BrewExtractionStepContent(
                 elapsedTimerSeconds = state.timeSeconds,
                 targetTempC = state.temperatureCelsius,
                 shotPrepActive = meticulousShotPrepActive,
+                autoBrewArmed = meticulousAutoBrewArmed,
+                onSetAutoBrewArmed = onSetAutoBrewArmed,
                 isAtTargetWeight = isAtTargetWeight,
                 onSelectProfile = onSelectShotProfile,
                 onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
@@ -1437,7 +1441,8 @@ private fun BrewEvaluationStepContent(
         if (isAnalyzingCurve || aiCurveAnalysis != null) {
             AiShotAnalysisCard(
                 analysis = aiCurveAnalysis,
-                isAnalyzing = isAnalyzingCurve
+                isAnalyzing = isAnalyzingCurve,
+                isFilterBrew = isFilter
             )
         }
 
@@ -1446,7 +1451,7 @@ private fun BrewEvaluationStepContent(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
+                border = null
             ) {
                 Row(
                     modifier = Modifier
@@ -1456,13 +1461,13 @@ private fun BrewEvaluationStepContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = strings.stirRitualTitle,
+                            text = if (isFilter) strings.filterSwirlRitualTitle else strings.stirRitualTitle,
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = strings.stirRitualBody,
+                            text = if (isFilter) strings.filterSwirlRitualBody else strings.stirRitualBody,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -1482,8 +1487,7 @@ private fun BrewEvaluationStepContent(
         val activePrescription = remember(selectedDiagnosis, state.brewMode, strings.language) {
             DialInGuideData.prescription(selectedDiagnosis, state.brewMode, strings.language)
         }
-        val hasAiTip = aiCurveAnalysis != null &&
-            aiCurveAnalysis.verdict != com.brewledger.app.meticulous.GrindVerdict.ON_TARGET
+        val hasAiTip = aiCurveAnalysis != null && !aiCurveAnalysis.verdict.isPositive
 
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -3844,6 +3848,8 @@ private fun MeticulousLiveStrip(
     elapsedTimerSeconds: Double = 0.0,
     targetTempC: Double,
     shotPrepActive: Boolean,
+    autoBrewArmed: Boolean = false,
+    onSetAutoBrewArmed: (Boolean) -> Unit = {},
     isAtTargetWeight: Boolean = false,
     onSelectProfile: (ShotProfileEntity) -> Unit = {},
     onPullLast: () -> Unit,
@@ -3890,16 +3896,11 @@ private fun MeticulousLiveStrip(
         shotPrepActive || isMachineHeating || isMachineClickToStart || isExtracting
         )
 
-    var autoBrewArmed by remember { mutableStateOf(false) }
     var showAutoBrewDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(autoBrewArmed, isReadyToBrew, isExtracting, showLiveShotLine) {
-        if (isExtracting || !showLiveShotLine) {
-            autoBrewArmed = false
+    // AutoBrew trigger lives in the ViewModel (works with the screen off); UI only reflects it.
+    LaunchedEffect(autoBrewArmed, isExtracting, showLiveShotLine) {
+        if (isExtracting || (!showLiveShotLine && !autoBrewArmed)) {
             showAutoBrewDialog = false
-        } else if (autoBrewArmed && isReadyToBrew) {
-            autoBrewArmed = false
-            showAutoBrewDialog = false
-            onPushToBrew()
         }
     }
 
@@ -3909,12 +3910,12 @@ private fun MeticulousLiveStrip(
 
     val targetStatusColor = when {
         isAtTargetWeight && isConnected -> DialedInGreen
+        // Filter mode never uses espresso "heating / extracting" orange.
+        isFilterMode -> if (isConnected) DialedInGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         isExtracting -> ExtractionUnderColor
         isReadyToBrew -> DialedInGreen
         shotPrepActive || isMachineHeating -> ExtractionUnderColor
-        filterAutoStartArmed && isFilterMode -> ExtractionUnderColor
         isConnected -> DialedInGreen
-        liveState.status == MeticulousConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
     val statusDotColor by animateColorAsState(targetValue = targetStatusColor, label = "metStatusColor")
@@ -3932,10 +3933,7 @@ private fun MeticulousLiveStrip(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = barBgColor,
-        border = BorderStroke(
-            width = if (isAtTargetWeight && isConnected) 1.5.dp else 1.dp,
-            color = if (isConnected) statusDotColor.copy(alpha = if (isAtTargetWeight) 0.85f else 0.45f) else MaterialTheme.colorScheme.outlineVariant
-        ),
+        border = if (isAtTargetWeight && isConnected) BorderStroke(1.5.dp, statusDotColor.copy(alpha = 0.85f)) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -4271,9 +4269,9 @@ private fun MeticulousLiveStrip(
                                 FilledTonalButton(
                                     onClick = {
                                         if (autoBrewArmed) {
-                                            autoBrewArmed = false
+                                            onSetAutoBrewArmed(false)
                                         } else {
-                                            autoBrewArmed = true
+                                            onSetAutoBrewArmed(true)
                                             showAutoBrewDialog = true
                                         }
                                     },
@@ -4310,7 +4308,7 @@ private fun MeticulousLiveStrip(
                             if (shotPrepActive) {
                                 IconButton(
                                     onClick = {
-                                        autoBrewArmed = false
+                                        onSetAutoBrewArmed(false)
                                         onCancelShotPrep()
                                     },
                                     modifier = Modifier.size(28.dp)
@@ -4598,24 +4596,28 @@ private fun MeticulousFilterPourGuide(
 @Composable
 internal fun AiShotAnalysisCard(
     analysis: com.brewledger.app.meticulous.ShotCurveAnalysis?,
-    isAnalyzing: Boolean
+    isAnalyzing: Boolean,
+    isFilterBrew: Boolean = false
 ) {
     val strings = LocalStrings.current
     val titleText = when (strings.language) {
-        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse de l'extraction"
-        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "曲线分析"
-        else -> "Shot Analysis"
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> if (isFilterBrew) "Analyse du versement" else "Analyse de l'extraction"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> if (isFilterBrew) "手冲注水分析" else "曲线分析"
+        else -> if (isFilterBrew) "Pour-Over Analysis" else "Shot Analysis"
     }
     val loadingText = when (strings.language) {
-        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Analyse de la courbe en cours…"
-        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "正在分析萃取曲线…"
-        else -> "Analyzing shot curve…"
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> if (isFilterBrew) "Analyse des versements en cours…" else "Analyse de la courbe en cours…"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> if (isFilterBrew) "正在分析注水过程…" else "正在分析萃取曲线…"
+        else -> if (isFilterBrew) "Analyzing your pours…" else "Analyzing shot curve…"
     }
-    val verdictColor = when (analysis?.verdict) {
-        com.brewledger.app.meticulous.GrindVerdict.ON_TARGET -> DialedInGreen
-        com.brewledger.app.meticulous.GrindVerdict.TOO_FINE,
-        com.brewledger.app.meticulous.GrindVerdict.TOO_COARSE,
-        com.brewledger.app.meticulous.GrindVerdict.CHANNELING -> ExtractionOverColor
+    val verdictColor = when {
+        analysis == null -> ExtractionUnderColor
+        analysis.verdict.isPositive -> DialedInGreen
+        !isFilterBrew && (
+            analysis.verdict == com.brewledger.app.meticulous.GrindVerdict.TOO_FINE ||
+                analysis.verdict == com.brewledger.app.meticulous.GrindVerdict.TOO_COARSE ||
+                analysis.verdict == com.brewledger.app.meticulous.GrindVerdict.CHANNELING
+            ) -> ExtractionOverColor
         else -> ExtractionUnderColor
     }
 
@@ -4624,10 +4626,7 @@ internal fun AiShotAnalysisCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (analysis != null) verdictColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
-        )
+        border = null
     ) {
         Column(
             modifier = Modifier
