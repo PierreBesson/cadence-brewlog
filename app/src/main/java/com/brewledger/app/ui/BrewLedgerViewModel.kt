@@ -231,6 +231,10 @@ class BrewLedgerViewModel(
     private val _meticulousAutoBrewArmed = MutableStateFlow(false)
     val meticulousAutoBrewArmed: StateFlow<Boolean> = _meticulousAutoBrewArmed.asStateFlow()
 
+    private companion object {
+        const val METICULOUS_KEEP_ALIVE_TIMEOUT_MS = 15 * 60_000L
+    }
+
     private val _importedMeticulousShotIds = MutableStateFlow<Set<String>>(emptySet())
     val importedMeticulousShotIds: StateFlow<Set<String>> = _importedMeticulousShotIds.asStateFlow()
 
@@ -1682,9 +1686,32 @@ class BrewLedgerViewModel(
             _meticulousShotPrepActive.value ||
             _meticulousAutoBrewArmed.value
 
+    private var keepAliveWatchdog: Job? = null
+
+    /**
+     * Safety net: a forgotten armed / preheat state must not keep the Meticulous awake forever.
+     * After [METICULOUS_KEEP_ALIVE_TIMEOUT_MS] without an extraction, AutoBrew and prep are cleared.
+     */
+    private fun restartKeepAliveWatchdog() {
+        keepAliveWatchdog?.cancel()
+        keepAliveWatchdog = viewModelScope.launch {
+            delay(METICULOUS_KEEP_ALIVE_TIMEOUT_MS)
+            if (meticulousLiveState.value.status != MeticulousConnectionStatus.EXTRACTING &&
+                (_meticulousAutoBrewArmed.value || _meticulousShotPrepActive.value)
+            ) {
+                _meticulousAutoBrewArmed.value = false
+                _meticulousShotPrepActive.value = false
+                _snackbarMessage.value = "AutoBrew / preheat timed out after 15 min"
+            }
+        }
+    }
+
     fun setMeticulousAutoBrewArmed(armed: Boolean) {
         _meticulousAutoBrewArmed.value = armed
-        if (armed) _meticulousShotPrepActive.value = true
+        if (armed) {
+            _meticulousShotPrepActive.value = true
+            restartKeepAliveWatchdog()
+        }
     }
 
     fun shouldKeepMeticulousAliveInBackground(): Boolean =
@@ -2174,6 +2201,7 @@ class BrewLedgerViewModel(
             }
             _isLoadingMeticulous.value = false
             _meticulousShotPrepActive.value = true
+            restartKeepAliveWatchdog()
             val suffix = if (patchedJson != null) " (dial-in adjusted)" else ""
             _snackbarMessage.value = "Heating ${profile.name}$suffix on Meticulous…"
         }

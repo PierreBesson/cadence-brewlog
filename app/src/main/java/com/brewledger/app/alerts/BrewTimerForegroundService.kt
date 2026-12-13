@@ -75,6 +75,9 @@ class BrewTimerForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getDoubleExtra(EXTRA_PREHEAT_YIELD, 0.0)?.takeIf { it > 0.0 && !isTimerActive }?.let {
+            activeYieldGrams = it
+        }
         when (intent?.action) {
             ACTION_START -> {
                 isTimerActive = true
@@ -273,7 +276,7 @@ class BrewTimerForegroundService : Service() {
                     finishPreheatFromLoop()
                     break
                 }
-                if (offlineTicks > 60 || SystemClock.elapsedRealtime() - startedAt > 20 * 60_000L) {
+                if (offlineTicks > 60 || SystemClock.elapsedRealtime() - startedAt > 15 * 60_000L) {
                     finishPreheatFromLoop()
                     break
                 }
@@ -970,6 +973,7 @@ class BrewTimerForegroundService : Service() {
         private const val EXTRA_TARGET_TEMP_C = "extra_target_temp_c"
         private const val EXTRA_PREHEAT_READY = "extra_preheat_ready"
         private const val EXTRA_AUTOBREW = "extra_autobrew"
+        private const val EXTRA_PREHEAT_YIELD = "extra_preheat_yield"
 
         private const val CHANNEL_ONGOING = "cadence_brew_timer_ongoing"
         private const val CHANNEL_STEP = "cadence_brew_step_cues"
@@ -1127,7 +1131,8 @@ class BrewTimerForegroundService : Service() {
             currentTempC: Double,
             targetTempC: Double,
             isReady: Boolean = false,
-            autoBrewArmed: Boolean = false
+            autoBrewArmed: Boolean = false,
+            yieldGrams: Double = 0.0
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_START_PREHEAT
@@ -1136,6 +1141,7 @@ class BrewTimerForegroundService : Service() {
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
                 putExtra(EXTRA_PREHEAT_READY, isReady)
                 putExtra(EXTRA_AUTOBREW, autoBrewArmed)
+                putExtra(EXTRA_PREHEAT_YIELD, yieldGrams)
             }
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
@@ -1146,7 +1152,8 @@ class BrewTimerForegroundService : Service() {
             currentTempC: Double,
             targetTempC: Double,
             isReady: Boolean,
-            autoBrewArmed: Boolean = false
+            autoBrewArmed: Boolean = false,
+            yieldGrams: Double = 0.0
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_UPDATE_PREHEAT
@@ -1155,6 +1162,7 @@ class BrewTimerForegroundService : Service() {
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)
                 putExtra(EXTRA_PREHEAT_READY, isReady)
                 putExtra(EXTRA_AUTOBREW, autoBrewArmed)
+                putExtra(EXTRA_PREHEAT_YIELD, yieldGrams)
             }
             runCatching { context.startService(intent) }
         }
@@ -1164,11 +1172,13 @@ class BrewTimerForegroundService : Service() {
             profileName: String,
             currentTempC: Double,
             targetTempC: Double,
-            autoBrewArmed: Boolean = false
+            autoBrewArmed: Boolean = false,
+            yieldGrams: Double = 0.0
         ) {
             val intent = Intent(context, BrewTimerForegroundService::class.java).apply {
                 action = ACTION_PREHEAT_READY
                 putExtra(EXTRA_AUTOBREW, autoBrewArmed)
+                putExtra(EXTRA_PREHEAT_YIELD, yieldGrams)
                 putExtra(EXTRA_PROFILE_NAME, profileName)
                 putExtra(EXTRA_CURRENT_TEMP_C, currentTempC)
                 putExtra(EXTRA_TARGET_TEMP_C, targetTempC)

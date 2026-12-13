@@ -421,7 +421,8 @@ fun BrewLedgerApp(
                         profileName = profileName,
                         currentTempC = currentTemp,
                         targetTempC = targetTemp,
-                        autoBrewArmed = meticulousAutoBrewArmed
+                        autoBrewArmed = meticulousAutoBrewArmed,
+                        yieldGrams = activeBrew.yieldGrams
                     )
                 } else {
                     BrewTimerForegroundService.startPreheat(
@@ -430,7 +431,8 @@ fun BrewLedgerApp(
                         currentTempC = currentTemp,
                         targetTempC = targetTemp,
                         isReady = false,
-                        autoBrewArmed = meticulousAutoBrewArmed
+                        autoBrewArmed = meticulousAutoBrewArmed,
+                        yieldGrams = activeBrew.yieldGrams
                     )
                 }
             } else if (isReady && !preheatReadyNotified) {
@@ -441,7 +443,8 @@ fun BrewLedgerApp(
                     profileName = profileName,
                     currentTempC = currentTemp,
                     targetTempC = targetTemp,
-                        autoBrewArmed = meticulousAutoBrewArmed
+                        autoBrewArmed = meticulousAutoBrewArmed,
+                        yieldGrams = activeBrew.yieldGrams
                 )
             } else if (tempBucket != lastPreheatTempBucket) {
                 lastPreheatTempBucket = tempBucket
@@ -451,7 +454,8 @@ fun BrewLedgerApp(
                     currentTempC = currentTemp,
                     targetTempC = targetTemp,
                     isReady = isReady,
-                    autoBrewArmed = meticulousAutoBrewArmed
+                    autoBrewArmed = meticulousAutoBrewArmed,
+                        yieldGrams = activeBrew.yieldGrams
                 )
             }
         } else if (preheatNotifStarted) {

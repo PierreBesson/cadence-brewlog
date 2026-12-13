@@ -459,7 +459,6 @@ class AndroidAppPreferencesBackupAdapter(
             )
         }
         return PreferencesBackupDto(
-            languageCode = languagePreferences.load().code,
             lastBrewMode = brewModePreferences.load().name,
             alertSoundEnabled = alerts.soundEnabled,
             alertVoiceEnabled = alerts.voiceEnabled,
@@ -475,7 +474,7 @@ class AndroidAppPreferencesBackupAdapter(
         beanIdBySyncUuid: Map<String, Long>,
         replaceExisting: Boolean
     ) {
-        AppLanguage.fromCode(dto.languageCode)?.let { languagePreferences.save(it) }
+        // Language (and theme) are device-local only: never restored from backups / spreadsheet sync.
         brewModePreferences.save(BrewMode.fromNameOrDefault(dto.lastBrewMode))
         alertPreferences.save(
             AlertSettings(

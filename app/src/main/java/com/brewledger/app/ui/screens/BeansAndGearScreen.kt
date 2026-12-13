@@ -343,6 +343,7 @@ fun BeansAndGearScreen(
     }
 
     var shelfSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var equipmentExpanded by rememberSaveable { mutableStateOf(false) }
     val showSearchAndFilters = activeTab != BeansViewTab.SHELF || shelfSearchExpanded || hasActiveBeanFilter
 
     LazyColumn(
@@ -782,28 +783,6 @@ fun BeansAndGearScreen(
         } else {
         // === GEAR & SETUP SUB-TAB ===
 
-        // Opt-In Meticulous Espresso Integration (collapsed to a single switch when disabled)
-        item(key = "meticulous-integration") {
-            MeticulousSettingsCard(
-                config = meticulousConfig,
-                liveState = meticulousLiveState,
-                discoveredMachines = discoveredMachines,
-                isScanning = isScanningMachines,
-                isLoading = isLoadingMeticulous,
-                testMessage = meticulousTestMessage,
-                onToggleEnabled = onToggleMeticulousEnabled,
-                onToggleAutoFill = onToggleMeticulousAutoFill,
-                onSaveUrl = onSaveMeticulousUrl,
-                onTestConnection = onTestMeticulousConnection,
-                onStartScan = onStartMeticulousScan,
-                onStopScan = onStopMeticulousScan,
-                onSyncProfiles = onSyncMeticulousProfiles,
-                onCreatePourOverProfile = onCreateCadencePourOverProfile,
-                onOpenImport = onOpenMeticulousImport,
-                onPickShotFile = onPickMeticulousShotFile
-            )
-        }
-
         // Appearance (Light / Dark) card (moved out of top bar for calmer header)
         item {
             Card(
@@ -847,193 +826,232 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Equipment & Water Chemistry Setup (Separate Espresso & Filter sections)
-        item {
-            Text(strings.equipmentAndWaterTitle, style = MaterialTheme.typography.headlineSmall)
-            Text(
-                text = strings.equipmentSubtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Opt-In Meticulous Espresso Integration (collapsed to a single switch when disabled)
+        item(key = "meticulous-integration") {
+            MeticulousSettingsCard(
+                config = meticulousConfig,
+                liveState = meticulousLiveState,
+                discoveredMachines = discoveredMachines,
+                isScanning = isScanningMachines,
+                isLoading = isLoadingMeticulous,
+                testMessage = meticulousTestMessage,
+                onToggleEnabled = onToggleMeticulousEnabled,
+                onToggleAutoFill = onToggleMeticulousAutoFill,
+                onSaveUrl = onSaveMeticulousUrl,
+                onTestConnection = onTestMeticulousConnection,
+                onStartScan = onStartMeticulousScan,
+                onStopScan = onStopMeticulousScan,
+                onSyncProfiles = onSyncMeticulousProfiles,
+                onCreatePourOverProfile = onCreateCadencePourOverProfile,
+                onOpenImport = onOpenMeticulousImport,
+                onPickShotFile = onPickMeticulousShotFile
             )
         }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                border = null
+        // Equipment & Water Chemistry Setup (Separate Espresso & Filter sections)
+        item(key = "equipment-header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { equipmentExpanded = !equipmentExpanded },
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.equipmentAndWaterTitle, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = strings.equipmentSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (equipmentExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (equipmentExpanded) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = null
                 ) {
-                    // === ESPRESSO SECTION ===
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            PortafilterIcon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = strings.modeEspresso.uppercase(Locale.ROOT),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = machine,
-                        onValueChange = { machine = it },
-                        label = { Text(strings.espressoMachineLabel) },
-                        placeholder = { Text("Meticulous") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = grinder,
-                        onValueChange = { grinder = it },
-                        label = { Text(strings.grinderLabel) },
-                        placeholder = { Text("e.g., Niche Zero, EK43, Lagom P100") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = basket,
-                        onValueChange = { basket = it },
-                        label = { Text(strings.basketLabel) },
-                        placeholder = { Text("e.g., 18g VST, 20g IMS Precision") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = waterProfile,
-                            onValueChange = { waterProfile = it },
-                            label = { Text(strings.waterProfileLabel) },
-                            placeholder = { Text("Soft Low-KH / TWW") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1.5f)
-                        )
-                        OutlinedTextField(
-                            value = waterTds,
-                            onValueChange = { if (it.length <= 4) waterTds = it.filter(Char::isDigit) },
-                            label = { Text("TDS ppm") },
-                            placeholder = { Text("45") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(0.8f)
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // === FILTER SECTION ===
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.FilterAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = strings.modeFilter.uppercase(Locale.ROOT),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = filterDripper,
-                        onValueChange = { filterDripper = it },
-                        label = { Text(strings.dripperLabel) },
-                        placeholder = { Text("Hario V60") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = filterGrinder,
-                        onValueChange = { filterGrinder = it },
-                        label = { Text("${strings.modeFilter} ${strings.grinderLabel}") },
-                        placeholder = { Text("e.g., Comandante C40, ZP6, Ode Gen 2") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = filterWaterProfile,
-                            onValueChange = { filterWaterProfile = it },
-                            label = { Text("${strings.modeFilter} ${strings.waterProfileLabel}") },
-                            placeholder = { Text("2GH/1KH / Volvic") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1.5f)
-                        )
-                        OutlinedTextField(
-                            value = filterWaterTds,
-                            onValueChange = { if (it.length <= 4) filterWaterTds = it.filter(Char::isDigit) },
-                            label = { Text("TDS ppm") },
-                            placeholder = { Text("45") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(0.8f)
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    OutlinedTextField(
-                        value = accessories,
-                        onValueChange = { accessories = it },
-                        label = { Text(strings.accessoriesLabel) },
-                        placeholder = { Text("e.g., WDT, Hog tool, CAFEC Abaca") },
-                        minLines = 2,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Button(
-                        onClick = {
-                            onSaveEquipment(
-                                (equipment ?: EquipmentProfileEntity()).copy(
-                                    machine = machine.trim().ifBlank { "Meticulous" },
-                                    grinder = grinder.trim(),
-                                    basket = basket.trim(),
-                                    waterProfile = waterProfile.trim(),
-                                    waterTdsPpm = waterTds.toIntOrNull(),
-                                    filterDripper = filterDripper.trim().ifBlank { "Hario V60" },
-                                    filterGrinder = filterGrinder.trim(),
-                                    filterWaterProfile = filterWaterProfile.trim(),
-                                    filterWaterTdsPpm = filterWaterTds.toIntOrNull(),
-                                    otherAccessories = accessories.trim(),
-                                    isDefault = true
-                                )
+                        // === ESPRESSO SECTION ===
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                PortafilterIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(strings.saveEquipmentCta)
+                            Text(
+                                text = strings.modeEspresso.uppercase(Locale.ROOT),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = machine,
+                            onValueChange = { machine = it },
+                            label = { Text(strings.espressoMachineLabel) },
+                            placeholder = { Text("Meticulous") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = grinder,
+                            onValueChange = { grinder = it },
+                            label = { Text(strings.grinderLabel) },
+                            placeholder = { Text("e.g., Niche Zero, EK43, Lagom P100") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = basket,
+                            onValueChange = { basket = it },
+                            label = { Text(strings.basketLabel) },
+                            placeholder = { Text("e.g., 18g VST, 20g IMS Precision") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = waterProfile,
+                                onValueChange = { waterProfile = it },
+                                label = { Text(strings.waterProfileLabel) },
+                                placeholder = { Text("Soft Low-KH / TWW") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1.5f)
+                            )
+                            OutlinedTextField(
+                                value = waterTds,
+                                onValueChange = { if (it.length <= 4) waterTds = it.filter(Char::isDigit) },
+                                label = { Text("TDS ppm") },
+                                placeholder = { Text("45") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(0.8f)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // === FILTER SECTION ===
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.FilterAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = strings.modeFilter.uppercase(Locale.ROOT),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = filterDripper,
+                            onValueChange = { filterDripper = it },
+                            label = { Text(strings.dripperLabel) },
+                            placeholder = { Text("Hario V60") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = filterGrinder,
+                            onValueChange = { filterGrinder = it },
+                            label = { Text("${strings.modeFilter} ${strings.grinderLabel}") },
+                            placeholder = { Text("e.g., Comandante C40, ZP6, Ode Gen 2") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = filterWaterProfile,
+                                onValueChange = { filterWaterProfile = it },
+                                label = { Text("${strings.modeFilter} ${strings.waterProfileLabel}") },
+                                placeholder = { Text("2GH/1KH / Volvic") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1.5f)
+                            )
+                            OutlinedTextField(
+                                value = filterWaterTds,
+                                onValueChange = { if (it.length <= 4) filterWaterTds = it.filter(Char::isDigit) },
+                                label = { Text("TDS ppm") },
+                                placeholder = { Text("45") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(0.8f)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        OutlinedTextField(
+                            value = accessories,
+                            onValueChange = { accessories = it },
+                            label = { Text(strings.accessoriesLabel) },
+                            placeholder = { Text("e.g., WDT, Hog tool, CAFEC Abaca") },
+                            minLines = 2,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                onSaveEquipment(
+                                    (equipment ?: EquipmentProfileEntity()).copy(
+                                        machine = machine.trim().ifBlank { "Meticulous" },
+                                        grinder = grinder.trim(),
+                                        basket = basket.trim(),
+                                        waterProfile = waterProfile.trim(),
+                                        waterTdsPpm = waterTds.toIntOrNull(),
+                                        filterDripper = filterDripper.trim().ifBlank { "Hario V60" },
+                                        filterGrinder = filterGrinder.trim(),
+                                        filterWaterProfile = filterWaterProfile.trim(),
+                                        filterWaterTdsPpm = filterWaterTds.toIntOrNull(),
+                                        otherAccessories = accessories.trim(),
+                                        isDefault = true
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(strings.saveEquipmentCta)
+                        }
                     }
                 }
             }
@@ -1451,18 +1469,15 @@ private fun BeanLedgerCard(
                             Text(strings.addToShelfCta, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     } else {
-                        Button(
+                        androidx.compose.material3.FilledIconButton(
                             onClick = onBrewClick,
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(34.dp)
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(Icons.Filled.LocalCafe, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = BeanLocalizer.brewThisBeanLabel(strings.language),
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
+                            Icon(
+                                Icons.Filled.LocalCafe,
+                                contentDescription = BeanLocalizer.brewThisBeanLabel(strings.language),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
