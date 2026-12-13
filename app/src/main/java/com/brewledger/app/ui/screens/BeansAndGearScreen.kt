@@ -79,6 +79,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -88,6 +90,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -126,12 +129,14 @@ import com.brewledger.app.ui.i18n.roastLevelLabel
 import com.brewledger.app.ui.i18n.storageStateLabel
 import com.brewledger.app.ui.theme.DialedInGreen
 import com.brewledger.app.ui.theme.ExtractionUnderColor
+import com.brewledger.app.ui.theme.semanticDialedInColor
 import com.brewledger.app.update.AppUpdateUiState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class AppSettingsUi(
     val currentLanguage: AppLanguage = AppLanguage.ENGLISH,
@@ -337,11 +342,14 @@ fun BeansAndGearScreen(
         }
     }
 
+    var shelfSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val showSearchAndFilters = activeTab != BeansViewTab.SHELF || shelfSearchExpanded || hasActiveBeanFilter
+
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showSection == 0) {
         item {
@@ -350,18 +358,29 @@ fun BeansAndGearScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.coffeeShelfTitle, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = strings.coffeeShelfSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = strings.coffeeShelfTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (activeTab == BeansViewTab.SHELF) {
+                        IconButton(
+                            onClick = { shelfSearchExpanded = !shelfSearchExpanded },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showSearchAndFilters) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = strings.searchBeansPlaceholder,
+                                tint = if (hasActiveBeanFilter) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     FilledTonalButton(
                         onClick = {
                             pendingScanResult = null
@@ -375,12 +394,13 @@ fun BeansAndGearScreen(
                                 bagWeightGrams = 250.0
                             )
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(36.dp)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.addBeanCta, maxLines = 1)
+                        Text(strings.addBeanCta, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }
@@ -417,7 +437,8 @@ fun BeansAndGearScreen(
             }
         }
 
-        // Top Search & Filter Controls (no "Search"/"Rechercher" word + speech-to-text mic)
+        // Top Search & Filter Controls (folded by default on Shelf unless toggled or active)
+        if (showSearchAndFilters) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -528,6 +549,7 @@ fun BeansAndGearScreen(
                 }
             }
         }
+        }
 
         if (activeTab == BeansViewTab.SHELF && allShelfBeansCount == 0 && !hasActiveBeanFilter) {
             item {
@@ -536,7 +558,7 @@ fun BeansAndGearScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    border = null
                 ) {
                     Column(
                         modifier = Modifier
@@ -595,7 +617,7 @@ fun BeansAndGearScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    border = null
                 ) {
                     Column(
                         modifier = Modifier
@@ -646,12 +668,64 @@ fun BeansAndGearScreen(
                         editingBean = bean
                     },
                     onAddToShelfClick = { beanToAddToShelf = bean },
-                    onAdjustRemainingGrams = { delta ->
-                        val current = bean.remainingGrams ?: 0.0
-                        onUpdateBeanRemainingGrams(bean, (current + delta).coerceAtLeast(0.0))
+                    onSetRemainingGrams = { grams ->
+                        onUpdateBeanRemainingGrams(bean, grams.coerceAtLeast(0.0))
                     },
                     onMarkEmpty = { onRemoveBeanFromShelf(bean) }
                 )
+            }
+        } else if (activeTab == BeansViewTab.ARCHIVE) {
+            if (filteredBeans.isEmpty() && !hasActiveBeanFilter) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        border = null
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = when (strings.language) {
+                                    AppLanguage.FRENCH -> "Aucun café archivé"
+                                    AppLanguage.CHINESE -> "暂无归档咖啡豆"
+                                    else -> "No archived bags yet"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredBeans, key = { "archive-${it.id}" }) { bean ->
+                    val beanBrews = brews.filter { it.coffeeBeanId == bean.id }
+                    val dialedInEspresso = beanBrews.firstOrNull {
+                        it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.ESPRESSO
+                    }
+                    val dialedInFilter = beanBrews.firstOrNull {
+                        it.isDialedIn && BrewMode.fromNameOrDefault(it.brewMethod) == BrewMode.FILTER
+                    }
+                    BeanLedgerCard(
+                        bean = bean,
+                        isCatalogView = true,
+                        shotCount = beanBrews.size,
+                        dialedInEspresso = dialedInEspresso,
+                        dialedInFilter = dialedInFilter,
+                        onBrewClick = { onBrewWithBean(bean) },
+                        onEditClick = {
+                            isCreatingNewBean = false
+                            editingBean = bean
+                        },
+                        onAddToShelfClick = { beanToAddToShelf = bean }
+                    )
+                }
             }
         } else {
             catalogGroupedBySource.forEach { (sourceName, sourceBeans) ->
@@ -1271,7 +1345,7 @@ private fun BeanLedgerCard(
     onBrewClick: () -> Unit,
     onEditClick: () -> Unit,
     onAddToShelfClick: () -> Unit = {},
-    onAdjustRemainingGrams: (Double) -> Unit = {},
+    onSetRemainingGrams: (Double) -> Unit = {},
     onMarkEmpty: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
@@ -1283,11 +1357,13 @@ private fun BeanLedgerCard(
         bean.frozenDateEpochMillis,
         storage
     )
-
     val daysSinceRoastLabel = BeanLocalizer.roastAgeLabel(effectiveDays, storage, strings.language)
+    val dialInColor = semanticDialedInColor()
+    val hasDialedIn = dialedInEspresso != null || dialedInFilter != null
+    var detailsExpanded by rememberSaveable(bean.id, isCatalogView) { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
@@ -1296,313 +1372,381 @@ private fun BeanLedgerCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Compact Top Row: Bean Name + 1-line summary on left, Primary CTA + Fold toggle on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(localized.name, style = MaterialTheme.typography.titleLarge)
-                    val subtitle = buildList {
-                        if (localized.roaster.isNotBlank()) add(localized.roaster)
-                        if (localized.origin.isNotBlank()) add(localized.origin)
-                        if (bean.altitude.isNotBlank()) add(bean.altitude)
-                    }.joinToString(" • ")
-                    if (subtitle.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { detailsExpanded = !detailsExpanded }
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Text(
-                            text = subtitle,
+                            text = localized.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (hasDialedIn) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = strings.dialedInLabel,
+                                tint = dialInColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        if (storage == BeanStorageState.FROZEN) {
+                            Icon(
+                                imageVector = Icons.Filled.AcUnit,
+                                contentDescription = strings.storageStateLabel(storage),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    val compactMeta = buildList {
+                        if (localized.roaster.isNotBlank()) add(localized.roaster)
+                        if (daysSinceRoastLabel.isNotBlank()) add(daysSinceRoastLabel)
+                        if (shotCount > 0) add("☕ $shotCount")
+                    }.joinToString(" • ")
+                    if (compactMeta.isNotBlank()) {
+                        Text(
+                            text = compactMeta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (isCatalogView && !bean.isOnShelf) {
+                        FilledTonalButton(
+                            onClick = onAddToShelfClick,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.addToShelfCta, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    } else {
+                        Button(
+                            onClick = onBrewClick,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Filled.LocalCafe, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = BeanLocalizer.brewThisBeanLabel(strings.language),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { detailsExpanded = !detailsExpanded },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (detailsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (detailsExpanded) "Collapse details" else "Expand details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Interactive Remaining Coffee Slider for Shelf beans (replaces -18g / +50g buttons)
+            if (!isCatalogView && bean.isOnShelf) {
+                val actualRemaining = (bean.remainingGrams ?: bean.bagWeightGrams ?: 250.0).coerceAtLeast(0.0)
+                val bagTotal = maxOf(bean.bagWeightGrams?.takeIf { it > 0.0 } ?: 250.0, actualRemaining, 50.0)
+                var isDraggingWeight by remember(bean.id) { mutableStateOf(false) }
+                var sliderWeight by remember(bean.id, actualRemaining) {
+                    mutableFloatStateOf(actualRemaining.toFloat())
+                }
+                val displayedRemaining = if (isDraggingWeight) {
+                    sliderWeight.roundToInt().toDouble()
+                } else {
+                    actualRemaining
+                }
+                val isLow = displayedRemaining <= 40.0
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${BrewMath.formatGrams(displayedRemaining)} / ${BrewMath.formatGrams(bagTotal)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Slider(
+                        value = (if (isDraggingWeight) sliderWeight else actualRemaining.toFloat())
+                            .coerceIn(0f, bagTotal.toFloat()),
+                        onValueChange = { newVal ->
+                            isDraggingWeight = true
+                            sliderWeight = newVal.roundToInt().toFloat()
+                        },
+                        onValueChangeFinished = {
+                            val committed = sliderWeight.roundToInt().toDouble().coerceAtLeast(0.0)
+                            isDraggingWeight = false
+                            onSetRemainingGrams(committed)
+                        },
+                        valueRange = 0f..bagTotal.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
+                            activeTrackColor = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                    )
+                    if (isLow) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ExtractionUnderColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onMarkEmpty)
+                        ) {
+                            Text(
+                                text = strings.markEmptyCta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ExtractionUnderColor,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (isCatalogView) {
+                // Compact tag preview on Catalog / Archive cards
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (bean.isOnShelf) {
+                        BeanInfoPill(
+                            text = buildString {
+                                append("✓ ${strings.onShelfBadge}")
+                                bean.remainingGrams?.let { append(" · ${BrewMath.formatGrams(it)}") }
+                            },
+                            highlighted = true
+                        )
+                    }
+                    if (localized.process.isNotBlank()) {
+                        BeanInfoPill(
+                            text = localized.process,
+                            leadingIcon = if (localized.processCategory.isNotBlank()) {
+                                { ProcessTagIcon(processCategory = localized.processCategory) }
+                            } else null
+                        )
+                    }
+                    val flavorLabel = BeanLocalizer.flavorProfileLabel(localized.flavorProfile, strings.language)
+                    if (flavorLabel.isNotBlank()) {
+                        BeanInfoPill(
+                            text = flavorLabel,
+                            leadingIcon = { FlavorTagIcon(flavorProfile = localized.flavorProfile) }
+                        )
+                    }
+                    if (localized.origin.isNotBlank()) BeanInfoPill(localized.origin)
+                }
+            }
+
+            // Folded Details: Origin/Altitude, Tags, Description/Notes, Dial-In Settings & Edit CTA
+            AnimatedVisibility(visible = detailsExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val originSubtitle = buildList {
+                            if (localized.origin.isNotBlank()) add(localized.origin)
+                            if (bean.altitude.isNotBlank()) add(bean.altitude)
+                        }.joinToString(" • ")
+                        Text(
+                            text = originSubtitle.ifBlank { strings.roastLevelLabel(roast) },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onEditClick)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = strings.editLabel,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = strings.editLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (localized.process.isNotBlank()) {
+                            BeanInfoPill(
+                                text = localized.process,
+                                leadingIcon = if (localized.processCategory.isNotBlank()) {
+                                    { ProcessTagIcon(processCategory = localized.processCategory) }
+                                } else null
+                            )
+                        }
+                        val flavorLabel = BeanLocalizer.flavorProfileLabel(localized.flavorProfile, strings.language)
+                        if (flavorLabel.isNotBlank()) {
+                            BeanInfoPill(
+                                text = flavorLabel,
+                                leadingIcon = { FlavorTagIcon(flavorProfile = localized.flavorProfile) }
+                            )
+                        }
+                        BeanInfoPill(
+                            text = if (storage == BeanStorageState.FROZEN) "❄ ${strings.storageStateLabel(storage)}"
+                            else strings.storageStateLabel(storage),
+                            highlighted = storage == BeanStorageState.FROZEN
+                        )
+                        BeanInfoPill(strings.roastLevelLabel(roast))
+                        if (localized.variety.isNotBlank()) BeanInfoPill(localized.variety)
+                        BeanInfoPill("☕ $shotCount")
+                    }
+
+                    if (localized.tastingNotes.isNotBlank()) {
+                        Text(
+                            text = "${strings.notesLabel}: ${localized.tastingNotes}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (bean.comments.isNotBlank()) {
+                        Text(
+                            text = bean.comments,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-                IconButton(onClick = onEditClick) {
-                    Icon(Icons.Filled.Edit, contentDescription = strings.editLabel)
-                }
-            }
 
-            // Remaining bag weight bar for Shelf beans
-            if (!isCatalogView && bean.isOnShelf) {
-                val remaining = bean.remainingGrams
-                val bagTotal = bean.bagWeightGrams?.takeIf { it > 0.0 } ?: remaining?.takeIf { it > 0.0 }
-                val progress = if (remaining != null && bagTotal != null && bagTotal > 0.0) {
-                    (remaining / bagTotal).toFloat().coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val isLow = remaining != null && remaining <= 40.0
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isLow) ExtractionUnderColor.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    if (hasDialedIn) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = dialInColor.copy(alpha = 0.13f),
+                            border = BorderStroke(1.dp, dialInColor.copy(alpha = 0.4f))
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Inventory2,
-                                    contentDescription = null,
-                                    tint = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (remaining != null) {
-                                        buildString {
-                                            append(BrewMath.formatGrams(remaining))
-                                            if (bagTotal != null && bagTotal != remaining) {
-                                                append(" / ${BrewMath.formatGrams(bagTotal)}")
-                                            }
-                                            append(" ${strings.leftSuffix}")
-                                        }
-                                    } else {
-                                        strings.remainingWeightLabel
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (isLow) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = ExtractionUnderColor.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.55f)),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onMarkEmpty)
+                                dialedInEspresso?.let { esp ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Icon(
+                                            PortafilterIcon,
+                                            contentDescription = strings.modeEspresso,
+                                            tint = dialInColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Text(
-                                            text = strings.markEmptyCta,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ExtractionUnderColor,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            text = "${strings.modeEspresso}: ${strings.grindLabel} ${esp.grindSize} • " +
+                                                "${BrewMath.formatGrams(esp.doseGrams)} → " +
+                                                "${BrewMath.formatGrams(esp.yieldGrams)} · " +
+                                                BrewMath.formatSeconds(esp.timeSeconds),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = dialInColor,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onAdjustRemainingGrams(-18.0) }
-                                ) {
-                                    Text(
-                                        text = "-18g",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                                if (dialedInEspresso != null && dialedInFilter != null) {
+                                    HorizontalDivider(color = dialInColor.copy(alpha = 0.25f))
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onAdjustRemainingGrams(50.0) }
-                                ) {
-                                    Text(
-                                        text = "+50g",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                    )
+                                dialedInFilter?.let { flt ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.FilterAlt,
+                                            contentDescription = strings.modeFilter,
+                                            tint = dialInColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${strings.modeFilter}: ${strings.grindLabel} ${flt.grindSize} • " +
+                                                "${BrewMath.formatGrams(flt.doseGrams)} → " +
+                                                "${BrewMath.formatGrams(flt.yieldGrams)} · " +
+                                                BrewMath.formatMinSec(flt.timeSeconds),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = dialInColor,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (remaining != null && bagTotal != null && bagTotal > 0.0) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = if (isLow) ExtractionUnderColor else MaterialTheme.colorScheme.secondary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isCatalogView && bean.isOnShelf) {
-                    BeanInfoPill(
-                        text = buildString {
-                            append("✓ ${strings.onShelfBadge}")
-                            bean.remainingGrams?.let { append(" · ${BrewMath.formatGrams(it)}") }
-                        },
-                        highlighted = true
-                    )
-                }
-                // Process pill comes BEFORE flavor profile pill
-                if (localized.process.isNotBlank()) {
-                    BeanInfoPill(
-                        text = localized.process,
-                        leadingIcon = if (localized.processCategory.isNotBlank()) {
-                            {
-                                com.brewledger.app.ui.components.ProcessTagIcon(
-                                    processCategory = localized.processCategory
-                                )
-                            }
-                        } else {
-                            null
-                        }
-                    )
-                }
-                val flavorLabel = BeanLocalizer.flavorProfileLabel(localized.flavorProfile, strings.language)
-                if (flavorLabel.isNotBlank()) {
-                    BeanInfoPill(
-                        text = flavorLabel,
-                        leadingIcon = {
-                            com.brewledger.app.ui.components.FlavorTagIcon(
-                                flavorProfile = localized.flavorProfile
-                            )
-                        }
-                    )
-                }
-                BeanInfoPill(
-                    text = if (storage == BeanStorageState.FROZEN) "❄ ${strings.storageStateLabel(storage)}"
-                    else strings.storageStateLabel(storage),
-                    highlighted = storage == BeanStorageState.FROZEN
-                )
-                BeanInfoPill(strings.roastLevelLabel(roast))
-                if (localized.variety.isNotBlank()) BeanInfoPill(localized.variety)
-                BeanInfoPill("☕ $shotCount")
-            }
-
-            if (localized.tastingNotes.isNotBlank()) {
-                Text(
-                    text = "${strings.notesLabel}: ${localized.tastingNotes}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            if (dialedInEspresso != null || dialedInFilter != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DialedInGreen.copy(alpha = 0.13f),
-                    border = BorderStroke(1.dp, DialedInGreen.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        dialedInEspresso?.let { esp ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    PortafilterIcon,
-                                    contentDescription = strings.modeEspresso,
-                                    tint = DialedInGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${strings.modeEspresso}: ${strings.grindLabel} ${esp.grindSize} • " +
-                                        "${BrewMath.formatGrams(esp.doseGrams)} → " +
-                                        "${BrewMath.formatGrams(esp.yieldGrams)} · " +
-                                        BrewMath.formatSeconds(esp.timeSeconds),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = DialedInGreen,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        if (dialedInEspresso != null && dialedInFilter != null) {
-                            HorizontalDivider(color = DialedInGreen.copy(alpha = 0.25f))
-                        }
-                        dialedInFilter?.let { flt ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.FilterAlt,
-                                    contentDescription = strings.modeFilter,
-                                    tint = DialedInGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${strings.modeFilter}: ${strings.grindLabel} ${flt.grindSize} • " +
-                                        "${BrewMath.formatGrams(flt.doseGrams)} → " +
-                                        "${BrewMath.formatGrams(flt.yieldGrams)} · " +
-                                        BrewMath.formatMinSec(flt.timeSeconds),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = DialedInGreen,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = daysSinceRoastLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (isCatalogView && !bean.isOnShelf) {
-                    FilledTonalButton(
-                        onClick = onAddToShelfClick,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.addToShelfCta)
-                    }
-                } else {
-                    Button(
-                        onClick = onBrewClick,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Filled.LocalCafe, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(BeanLocalizer.brewThisBeanLabel(strings.language))
                     }
                 }
             }
