@@ -1074,8 +1074,14 @@ private fun BrewExtractionStepContent(
                     !meticulousShotPrepActive &&
                     !it.meticulousProfileId.isNullOrBlank()
             }
+            val machineControlled = meticulousConfig.isEnabled && (
+                !selectedProfile?.meticulousProfileId.isNullOrBlank() ||
+                    meticulousShotPrepActive ||
+                    meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
+                )
             ShotTimerHeroCard(
                 state = state,
+                machineControlled = machineControlled,
                 targetBloomSec = if (state.isTimerRunning) targetBloomSecForRun else state.preInfusionSeconds,
                 isMeticulousEnabled = meticulousConfig.isEnabled,
                 meticulousLiveState = meticulousLiveState,
@@ -2698,7 +2704,8 @@ private fun ShotTimerHeroCard(
     onUpdateTemp: (Double) -> Unit,
     onUpdateDose: (Double) -> Unit,
     onUpdateYield: (Double) -> Unit,
-    onApplyRatio: (Double) -> Unit
+    onApplyRatio: (Double) -> Unit,
+    machineControlled: Boolean = false
 ) {
     val strings = LocalStrings.current
     val ringTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -3121,34 +3128,37 @@ private fun ShotTimerHeroCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Bloom / total / temp / yield are driven by the Meticulous profile: manual mode only.
+            if (!machineControlled) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${strings.bloomLabel} ${BrewMath.formatSeconds(state.preInfusionSeconds)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    SmallStepChip("-1s") { onUpdatePreInfusion(state.preInfusionSeconds - 1.0) }
-                    SmallStepChip("+1s") { onUpdatePreInfusion(state.preInfusionSeconds + 1.0) }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.statTotal,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    SmallStepChip("-1s") { onUpdateTime(state.timeSeconds - 1.0) }
-                    SmallStepChip("+1s") { onUpdateTime(state.timeSeconds + 1.0) }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${strings.bloomLabel} ${BrewMath.formatSeconds(state.preInfusionSeconds)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SmallStepChip("-1s") { onUpdatePreInfusion(state.preInfusionSeconds - 1.0) }
+                        SmallStepChip("+1s") { onUpdatePreInfusion(state.preInfusionSeconds + 1.0) }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.statTotal,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SmallStepChip("-1s") { onUpdateTime(state.timeSeconds - 1.0) }
+                        SmallStepChip("+1s") { onUpdateTime(state.timeSeconds + 1.0) }
+                    }
                 }
             }
 
@@ -3163,7 +3173,8 @@ private fun ShotTimerHeroCard(
                 onUpdateDose = onUpdateDose,
                 onUpdateYield = onUpdateYield,
                 onUpdatePourCount = {},
-                onApplyRatio = onApplyRatio
+                onApplyRatio = onApplyRatio,
+                machineControlled = machineControlled
             )
         }
     }
@@ -3179,9 +3190,43 @@ private fun BrewCoreParametersSection(
     onUpdateDose: (Double) -> Unit,
     onUpdateYield: (Double) -> Unit,
     onUpdatePourCount: (Int) -> Unit,
-    onApplyRatio: (Double) -> Unit
+    onApplyRatio: (Double) -> Unit,
+    machineControlled: Boolean = false
 ) {
     val strings = LocalStrings.current
+    if (machineControlled) {
+        // Meticulous profile owns temperature, yield and timing: only grind & dose stay adjustable.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GrindStepperCard(
+                    grindSize = state.grindSize,
+                    onValueChange = onUpdateGrindSize,
+                    onStep = onStepGrindSize,
+                    modifier = Modifier.weight(1f)
+                )
+                NumericStepperCard(
+                    label = strings.doseLabel,
+                    valueText = BrewMath.formatGrams(state.doseGrams),
+                    onDecrement = { onUpdateDose(state.doseGrams - 0.5) },
+                    onIncrement = { onUpdateDose(state.doseGrams + 0.5) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                text = when (strings.language) {
+                    com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Température, rendement et temps : gérés par le profil Meticulous"
+                    com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "温度、出液量与时间由 Meticulous 配置文件控制"
+                    else -> "Temp, yield & timing set by the Meticulous profile"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
