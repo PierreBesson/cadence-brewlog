@@ -156,6 +156,10 @@ class BrewLedgerApplication : Application() {
         MeticulousLiveMonitor(meticulousApiClient)
     }
 
+    val metProfilesClient: com.brewledger.app.meticulous.MetProfilesClient by lazy {
+        com.brewledger.app.meticulous.MetProfilesClient()
+    }
+
     val preferencesBackupAdapter: AndroidAppPreferencesBackupAdapter by lazy {
         AndroidAppPreferencesBackupAdapter(
             languagePreferences = languagePreferences,

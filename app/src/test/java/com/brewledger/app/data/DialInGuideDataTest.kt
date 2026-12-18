@@ -68,4 +68,70 @@ class DialInGuideDataTest {
         )
         assertNull(tip)
     }
+
+    @Test
+    fun computeNextDialInTip_includesClearFinerAndCoarserPrefixes() {
+        val frFiner = DialInGuideData.computeNextDialInTip(
+            beanId = 1L,
+            mode = BrewMode.ESPRESSO,
+            diagnosis = TasteDiagnosis.SOUR_FAST,
+            grindSize = "4.5",
+            temperatureCelsius = 92.0,
+            doseGrams = 18.0,
+            yieldGrams = 36.0,
+            preInfusionSeconds = 20.0,
+            lang = AppLanguage.FRENCH
+        )!!
+        assertTrue(frFiner.summaryText.contains("Plus fin"))
+
+        val frCoarser = DialInGuideData.computeNextDialInTip(
+            beanId = 1L,
+            mode = BrewMode.ESPRESSO,
+            diagnosis = TasteDiagnosis.BITTER_SLOW,
+            grindSize = "4.5",
+            temperatureCelsius = 92.0,
+            doseGrams = 18.0,
+            yieldGrams = 36.0,
+            preInfusionSeconds = 10.0,
+            lang = AppLanguage.FRENCH
+        )!!
+        assertTrue(frCoarser.summaryText.contains("Plus grossier"))
+
+        val enFiner = DialInGuideData.computeNextDialInTip(
+            beanId = 1L,
+            mode = BrewMode.FILTER,
+            diagnosis = TasteDiagnosis.SOUR_FAST,
+            grindSize = "19.0",
+            temperatureCelsius = 92.0,
+            doseGrams = 12.0,
+            yieldGrams = 200.0,
+            preInfusionSeconds = 0.0,
+            lang = AppLanguage.ENGLISH
+        )!!
+        assertTrue(enFiner.summaryText.contains("Grind finer"))
+
+        val enCoarser = DialInGuideData.computeNextDialInTip(
+            beanId = 1L,
+            mode = BrewMode.FILTER,
+            diagnosis = TasteDiagnosis.BITTER_SLOW,
+            grindSize = "19.0",
+            temperatureCelsius = 92.0,
+            doseGrams = 12.0,
+            yieldGrams = 200.0,
+            preInfusionSeconds = 0.0,
+            lang = AppLanguage.ENGLISH
+        )!!
+        assertTrue(enCoarser.summaryText.contains("Grind coarser"))
+    }
+
+    @Test
+    fun resolveTipDiagnosisTitle_handlesTasteDiagnosisAndAiVerdictKeys() {
+        val sourTitle = DialInGuideData.resolveTipDiagnosisTitle(TasteDiagnosis.SOUR_FAST.key, AppLanguage.ENGLISH)
+        assertTrue(sourTitle.isNotBlank())
+
+        val aiTooFineFr = DialInGuideData.resolveTipDiagnosisTitle("AI_TOO_FINE", AppLanguage.FRENCH)
+        val aiTooCoarseFr = DialInGuideData.resolveTipDiagnosisTitle("AI_TOO_COARSE", AppLanguage.FRENCH)
+        assertEquals("Trop fin", aiTooFineFr)
+        assertEquals("Trop grossier", aiTooCoarseFr)
+    }
 }

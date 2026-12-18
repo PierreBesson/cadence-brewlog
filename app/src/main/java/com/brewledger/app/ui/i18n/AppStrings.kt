@@ -333,6 +333,27 @@ interface AppStrings {
     val lightThemeLabel: String
     val markEmptyCta: String
     val brewOptionsHeader: String
+    // Brew Reminder Popup, 2-Tab Logs & Profiles, metprofiles.link & Rich Profile Editor
+    val brewReminderTitle: String
+    val meticulousLogsTab: String
+    val meticulousProfilesTab: String
+    val meticulousBrowseCommunityCta: String
+    val meticulousCommunitySubtitle: String
+    val meticulousImportByLinkHint: String
+    val meticulousImportProfileCta: String
+    val meticulousSaveToMachineLabel: String
+    val meticulousSyncMachineCta: String
+    val meticulousImportProfileJsonCta: String
+    val meticulousImportShotJsonCta: String
+    val meticulousPushToMachineCta: String
+    val profileTempLabel: String
+    val profileYieldCalcTitle: String
+    val profileTargetWeightLabel: String
+    val profileVariablesTitle: String
+    val profileStagesTitle: String
+    val profileStageTempDeltaLabel: String
+    val profileExitTriggersLabel: String
+    val profileLimitsLabel: String
 }
 
 fun AppStrings.locationTypeLabel(type: BrewLocationType): String = when (type) {
@@ -750,6 +771,26 @@ object EnglishStrings : AppStrings {
     override val lightThemeLabel = "Light"
     override val markEmptyCta = "Empty"
     override val brewOptionsHeader = "Brew Options"
+    override val brewReminderTitle = "Brew Reminder"
+    override val meticulousLogsTab = "Extraction Logs"
+    override val meticulousProfilesTab = "Profiles"
+    override val meticulousBrowseCommunityCta = "Browse metprofiles.link"
+    override val meticulousCommunitySubtitle = "Explore & import community profiles in one tap"
+    override val meticulousImportByLinkHint = "Paste metprofiles.link URL or ID"
+    override val meticulousImportProfileCta = "Import Profile"
+    override val meticulousSaveToMachineLabel = "Also save to Meticulous"
+    override val meticulousSyncMachineCta = "Sync Machine"
+    override val meticulousImportProfileJsonCta = "Import profile .json"
+    override val meticulousImportShotJsonCta = "Import .shot.json"
+    override val meticulousPushToMachineCta = "Send to machine"
+    override val profileTempLabel = "Temperature (°C)"
+    override val profileYieldCalcTitle = "Yield & Ratio Calculator"
+    override val profileTargetWeightLabel = "Target weight (g)"
+    override val profileVariablesTitle = "Profile Variables"
+    override val profileStagesTitle = "Profile Stages"
+    override val profileStageTempDeltaLabel = "Temp offset (°C)"
+    override val profileExitTriggersLabel = "Exit triggers"
+    override val profileLimitsLabel = "Limits"
 }
 
 object FrenchStrings : AppStrings {
@@ -1067,6 +1108,26 @@ object FrenchStrings : AppStrings {
     override val lightThemeLabel = "Clair"
     override val markEmptyCta = "Vide"
     override val brewOptionsHeader = "Options d'extraction"
+    override val brewReminderTitle = "Rappel d'extraction"
+    override val meticulousLogsTab = "Logs d'extraction"
+    override val meticulousProfilesTab = "Profils"
+    override val meticulousBrowseCommunityCta = "Parcourir metprofiles.link"
+    override val meticulousCommunitySubtitle = "Naviguez et importez des profils communautaires en un clic"
+    override val meticulousImportByLinkHint = "Coller un lien ou ID metprofiles.link"
+    override val meticulousImportProfileCta = "Importer ce profil"
+    override val meticulousSaveToMachineLabel = "Enregistrer aussi sur la Meticulous"
+    override val meticulousSyncMachineCta = "Synchro machine"
+    override val meticulousImportProfileJsonCta = "Importer profil .json"
+    override val meticulousImportShotJsonCta = "Importer .shot.json"
+    override val meticulousPushToMachineCta = "Envoyer sur machine"
+    override val profileTempLabel = "Température (°C)"
+    override val profileYieldCalcTitle = "Calculateur de rendement"
+    override val profileTargetWeightLabel = "Poids cible (g)"
+    override val profileVariablesTitle = "Variables du profil"
+    override val profileStagesTitle = "Étapes du profil"
+    override val profileStageTempDeltaLabel = "Décalage temp (°C)"
+    override val profileExitTriggersLabel = "Conditions de sortie"
+    override val profileLimitsLabel = "Limites"
 }
 
 object ChineseStrings : AppStrings {
@@ -1384,6 +1445,26 @@ object ChineseStrings : AppStrings {
     override val lightThemeLabel = "浅色"
     override val markEmptyCta = "已喝完"
     override val brewOptionsHeader = "冲煮选项"
+    override val brewReminderTitle = "冲煮提醒"
+    override val meticulousLogsTab = "萃取记录"
+    override val meticulousProfilesTab = "配置文件"
+    override val meticulousBrowseCommunityCta = "浏览 metprofiles.link"
+    override val meticulousCommunitySubtitle = "一键浏览并导入社区配置文件"
+    override val meticulousImportByLinkHint = "粘贴 metprofiles.link 链接或 ID"
+    override val meticulousImportProfileCta = "导入此配置"
+    override val meticulousSaveToMachineLabel = "同时保存到 Meticulous 机器"
+    override val meticulousSyncMachineCta = "同步机器配置"
+    override val meticulousImportProfileJsonCta = "导入配置 .json"
+    override val meticulousImportShotJsonCta = "导入 .shot.json"
+    override val meticulousPushToMachineCta = "发送到机器"
+    override val profileTempLabel = "水温 (°C)"
+    override val profileYieldCalcTitle = "液重与粉液比计算器"
+    override val profileTargetWeightLabel = "目标液重 (g)"
+    override val profileVariablesTitle = "配置变量"
+    override val profileStagesTitle = "萃取阶段"
+    override val profileStageTempDeltaLabel = "温度偏移 (°C)"
+    override val profileExitTriggersLabel = "退出条件"
+    override val profileLimitsLabel = "限制"
 }
 
 fun stringsForLanguage(language: AppLanguage): AppStrings = when (language) {

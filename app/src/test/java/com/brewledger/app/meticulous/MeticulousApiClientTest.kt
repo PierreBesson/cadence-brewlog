@@ -127,4 +127,22 @@ class MeticulousApiClientTest {
         assertEquals("po-1", poList[0].id)
         assertEquals("V60 5-Pour", poList[0].recipe?.profileName)
     }
+
+    @Test
+    fun fetchAllProfilesWithRaw_and_getProfileRaw_preserveSchemaAndStripOversizedImage() = runTest {
+        val bigImage = "data:image/png;base64," + "X".repeat(400)
+        val rawSingle = """{"id":"prof-raw","name":"Blooming","temperature":93.0,"final_weight":45.0,"display":{"accentColor":"#123456","image":"$bigImage"},"stages":[]}"""
+        server.enqueue(MockResponse().setResponseCode(200).setBody("[$rawSingle]"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(rawSingle))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val pairs = client.fetchAllProfilesWithRaw(baseUrl).getOrThrow()
+        assertEquals(1, pairs.size)
+        assertEquals("Blooming", pairs[0].first.name)
+        assertTrue(!pairs[0].second.contains(bigImage))
+        assertTrue(pairs[0].second.contains("#123456"))
+
+        val singleRaw = client.getProfileRaw(baseUrl, "prof-raw").getOrThrow()
+        assertEquals(rawSingle, singleRaw)
+    }
 }

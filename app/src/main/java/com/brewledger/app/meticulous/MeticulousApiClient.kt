@@ -129,6 +129,28 @@ class MeticulousApiClient(
         }
     }
 
+    suspend fun fetchAllProfilesWithRaw(baseUrl: String): Result<List<Pair<MeticulousProfile, String>>> =
+        withContext(Dispatchers.IO) {
+            val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+            executeGet("$validBase/api/v1/profile/list?full=true") { body ->
+                val arr = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonArray
+                    ?: throw IOException("Expected JSON array from /api/v1/profile/list?full=true")
+                arr.mapNotNull { el ->
+                    runCatching {
+                        val profile = json.decodeFromJsonElement(MeticulousProfile.serializer(), el)
+                        val cleanRaw = MeticulousProfilePatcher.stripLargeBase64Image(el.toString())
+                        profile to cleanRaw
+                    }.getOrNull()
+                }
+            }
+        }
+
+    suspend fun getProfileRaw(baseUrl: String, profileId: String): Result<String> = withContext(Dispatchers.IO) {
+        val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
+        val encodedId = java.net.URLEncoder.encode(profileId.trim(), "UTF-8")
+        executeGet("$validBase/api/v1/profile/get/$encodedId") { body -> body }
+    }
+
     suspend fun getLastProfile(baseUrl: String): Result<MeticulousProfile?> = withContext(Dispatchers.IO) {
         val validBase = normalizeAndValidateBaseUrl(baseUrl).getOrElse { return@withContext Result.failure(it) }
         executeGet("$validBase/api/v1/profile/last") { body ->

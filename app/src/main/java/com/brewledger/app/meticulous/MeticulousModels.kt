@@ -22,7 +22,16 @@ data class MeticulousDeviceInfo(
 data class MeticulousProfileDisplay(
     val shortDescription: String? = null,
     val description: String? = null,
-    val accentColor: String? = null
+    val accentColor: String? = null,
+    val image: String? = null
+)
+
+@Serializable
+data class MeticulousVariable(
+    val name: String = "",
+    val key: String = "",
+    val type: String = "",
+    val value: Double = 0.0
 )
 
 @Serializable
@@ -51,6 +60,7 @@ data class MeticulousStage(
     val name: String = "",
     val key: String = "",
     val type: String = "",
+    @SerialName("temperature_delta") val temperatureDelta: Double? = null,
     val dynamics: MeticulousDynamics? = null,
     @SerialName("exit_triggers") val exitTriggers: List<MeticulousExitTrigger> = emptyList(),
     val limits: List<MeticulousLimit>? = null
@@ -66,7 +76,17 @@ data class MeticulousProfile(
     @SerialName("last_changed") val lastChanged: Double? = null,
     val temperature: Double = 93.0,
     @SerialName("final_weight") val finalWeight: Double = 36.0,
+    val variables: List<MeticulousVariable> = emptyList(),
     val stages: List<MeticulousStage> = emptyList()
+)
+
+data class ProfileQuickSummary(
+    val temperatureC: Double?,
+    val finalWeightG: Double?,
+    val stageCount: Int,
+    val variableCount: Int,
+    val author: String,
+    val accentColor: String?
 )
 
 @Serializable

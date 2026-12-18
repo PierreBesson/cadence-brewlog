@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
                             meticulousDiscovery = app.meticulousNsdDiscovery,
                             meticulousMonitor = app.meticulousLiveMonitor,
                             brewModeStore = app.brewModePreferences,
-                            localBackupManager = app.localBackupManager
+                            localBackupManager = app.localBackupManager,
+                            metProfilesClient = app.metProfilesClient
                         )
                     )
                     BrewLedgerApp(
@@ -373,6 +374,7 @@ fun BrewLedgerApp(
     val importedMeticulousShotIds by viewModel.importedMeticulousShotIds.collectAsStateWithLifecycle()
     val isLoadingMeticulous by viewModel.isLoadingMeticulous.collectAsStateWithLifecycle()
     val meticulousTestMessage by viewModel.meticulousTestMessage.collectAsStateWithLifecycle()
+    val shotProfiles by viewModel.shotProfiles.collectAsStateWithLifecycle()
     var showMeticulousImportSheet by rememberSaveable { mutableStateOf(false) }
 
     // Meticulous Preheat Foreground Notification: live chamber temp progress + ready chime/alert
@@ -596,6 +598,28 @@ fun BrewLedgerApp(
         }
     }
 
+    val profileFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val rawText = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                if (!rawText.isNullOrBlank()) {
+                    viewModel.importLocalMeticulousProfileFile(
+                        rawJson = rawText,
+                        pushToMachine = meticulousConfig.baseUrl.isNotBlank()
+                    )
+                } else {
+                    viewModel.reportSyncError("Selected file was empty.")
+                }
+            } catch (e: Exception) {
+                viewModel.reportSyncError("Failed to read profile file: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
     var pendingGoogleAccountEmail by remember { mutableStateOf<String?>(null) }
 
     val authConsentLauncher = rememberLauncherForActivityResult(
@@ -794,6 +818,9 @@ fun BrewLedgerApp(
             history = meticulousHistory,
             pourOverHistory = meticulousPourOverHistory,
             importedShotIds = importedMeticulousShotIds,
+            shotProfiles = shotProfiles,
+            selectedProfileKey = activeBrew.selectedProfileKey,
+            currentDoseGrams = activeBrew.doseGrams,
             isLoading = isLoadingMeticulous,
             onDismiss = { showMeticulousImportSheet = false },
             onRefreshHistory = viewModel::loadMeticulousHistory,
@@ -817,6 +844,23 @@ fun BrewLedgerApp(
             onPickShotJsonFile = {
                 showMeticulousImportSheet = false
                 shotFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onSelectProfile = viewModel::selectShotProfile,
+            onSaveProfile = { updated, sync, edits ->
+                viewModel.saveShotProfile(
+                    profile = updated,
+                    selectAfterSave = false,
+                    syncToMeticulous = sync,
+                    meticulousEdits = edits
+                )
+            },
+            onDeleteProfile = viewModel::deleteShotProfile,
+            onPushProfileToMachine = viewModel::pushProfileToMeticulous,
+            onPickProfileJsonFile = {
+                profileFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onImportMetProfilesUuid = { input, push ->
+                viewModel.importMetProfilesProfile(input, pushToMachine = push)
             }
         )
     }
@@ -1142,7 +1186,6 @@ fun BrewLedgerApp(
     ) { innerPadding ->
         when (selectedTab) {
             BrewTab.BREW -> {
-                val shotProfiles by viewModel.shotProfiles.collectAsStateWithLifecycle()
                 val activeNextTip = remember(activeBrew.selectedBeanId, activeBrew.brewMode, tipVersion) {
                     nextDialInPreferences.getTip(activeBrew.selectedBeanId, activeBrew.brewMode)
                 }
@@ -1211,7 +1254,9 @@ fun BrewLedgerApp(
                         onSelectBean = { bean -> viewModel.selectBeanForBrewing(bean) },
                         onNavigateToBeans = { selectedTab = BrewTab.BEANS },
                         onSelectShotProfile = viewModel::selectShotProfile,
-                        onSaveShotProfile = viewModel::saveShotProfile,
+                        onSaveShotProfile = { updated, selectAfter, syncToMachine, edits ->
+                            viewModel.saveShotProfile(updated, selectAfter, syncToMachine, edits)
+                        },
                         onDeleteShotProfile = viewModel::deleteShotProfile,
                         onReorderShotProfiles = viewModel::reorderShotProfiles,
                         onSelectPressureProfile = viewModel::selectPressureProfile,

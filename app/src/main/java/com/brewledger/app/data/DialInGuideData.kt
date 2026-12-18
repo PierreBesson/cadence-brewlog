@@ -466,17 +466,25 @@ object DialInGuideData {
             if (v % 1.0 == 0.0) String.format(Locale.US, "%.0f", v)
             else String.format(Locale.US, "%.1f", v)
 
+        fun finerGrindText(grind: String): String = when (lang) {
+            AppLanguage.CHINESE -> "调细研磨 $grind (-0.5)"
+            AppLanguage.FRENCH -> "Plus fin · Mouture $grind (-0.5)"
+            AppLanguage.ENGLISH -> "Grind finer · $grind (-0.5)"
+        }
+
+        fun coarserGrindText(grind: String): String = when (lang) {
+            AppLanguage.CHINESE -> "调粗研磨 $grind (+0.5)"
+            AppLanguage.FRENCH -> "Plus grossier · Mouture $grind (+0.5)"
+            AppLanguage.ENGLISH -> "Grind coarser · $grind (+0.5)"
+        }
+
         when (mode) {
             BrewMode.FILTER -> when (diagnosis) {
                 TasteDiagnosis.SOUR_FAST -> {
                     if (numericGrind != null) {
                         val next = (numericGrind - 0.5).coerceAtLeast(0.5)
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (-0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (-0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (-0.5)"
-                        }
+                        parts += finerGrindText(suggestedGrind)
                     }
                     if (temperatureCelsius < 94.0) {
                         suggestedTemp = (temperatureCelsius + 1.0).coerceAtMost(96.0)
@@ -491,11 +499,7 @@ object DialInGuideData {
                     if (numericGrind != null) {
                         val next = numericGrind + 0.5
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (+0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (+0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (+0.5)"
-                        }
+                        parts += coarserGrindText(suggestedGrind)
                     }
                     if (temperatureCelsius > 88.0) {
                         suggestedTemp = (temperatureCelsius - 1.0).coerceAtLeast(85.0)
@@ -510,11 +514,7 @@ object DialInGuideData {
                     if (numericGrind != null) {
                         val next = numericGrind + 0.5
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (+0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (+0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (+0.5)"
-                        }
+                        parts += coarserGrindText(suggestedGrind)
                     }
                 }
                 TasteDiagnosis.HOLLOW_MUTE -> {
@@ -539,11 +539,7 @@ object DialInGuideData {
                     } else if (numericGrind != null) {
                         val next = (numericGrind - 0.5).coerceAtLeast(0.5)
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (-0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (-0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (-0.5)"
-                        }
+                        parts += finerGrindText(suggestedGrind)
                     }
                     val ratio = BrewMath.ratio(doseGrams, yieldGrams)
                     if (ratio < 2.8) {
@@ -559,11 +555,7 @@ object DialInGuideData {
                     if (numericGrind != null) {
                         val next = numericGrind + 0.5
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (+0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (+0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (+0.5)"
-                        }
+                        parts += coarserGrindText(suggestedGrind)
                     }
                     if (temperatureCelsius > 89.0) {
                         suggestedTemp = (temperatureCelsius - 1.0).coerceAtLeast(86.0)
@@ -584,11 +576,7 @@ object DialInGuideData {
                     if (numericGrind != null) {
                         val next = numericGrind + 0.5
                         suggestedGrind = fmtGrind(next)
-                        parts += when (lang) {
-                            AppLanguage.CHINESE -> "研磨 ${suggestedGrind} (+0.5)"
-                            AppLanguage.FRENCH -> "Mouture ${suggestedGrind} (+0.5)"
-                            AppLanguage.ENGLISH -> "Grind ${suggestedGrind} (+0.5)"
-                        }
+                        parts += coarserGrindText(suggestedGrind)
                     }
                 }
                 TasteDiagnosis.HOLLOW_MUTE -> {
@@ -614,5 +602,14 @@ object DialInGuideData {
             suggestedBloomSec = suggestedBloom,
             suggestedYieldGrams = suggestedYield
         )
+    }
+
+    fun resolveTipDiagnosisTitle(diagnosisKey: String, lang: AppLanguage): String {
+        if (diagnosisKey.startsWith("AI_")) {
+            val verdictName = diagnosisKey.removePrefix("AI_")
+            val verdict = com.brewledger.app.meticulous.GrindVerdict.entries.firstOrNull { it.name == verdictName }
+            if (verdict != null) return verdict.localizedLabel(lang)
+        }
+        return diagnosisTitle(TasteDiagnosis.fromKey(diagnosisKey), lang)
     }
 }

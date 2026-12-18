@@ -26,6 +26,30 @@ class AppStringsTest {
             val st = stringsForLanguage(lang)
             assertTrue(st.filterSwirlRitualTitle.isNotBlank())
             assertTrue(!st.filterSwirlRitualBody.lowercase().contains("stir"))
+            listOf(
+                st.brewReminderTitle,
+                st.meticulousLogsTab,
+                st.meticulousProfilesTab,
+                st.meticulousBrowseCommunityCta,
+                st.meticulousCommunitySubtitle,
+                st.meticulousImportByLinkHint,
+                st.meticulousImportProfileCta,
+                st.meticulousSaveToMachineLabel,
+                st.meticulousSyncMachineCta,
+                st.meticulousImportProfileJsonCta,
+                st.meticulousImportShotJsonCta,
+                st.meticulousPushToMachineCta,
+                st.profileTempLabel,
+                st.profileYieldCalcTitle,
+                st.profileTargetWeightLabel,
+                st.profileVariablesTitle,
+                st.profileStagesTitle,
+                st.profileStageTempDeltaLabel,
+                st.profileExitTriggersLabel,
+                st.profileLimitsLabel
+            ).forEach { value ->
+                assertTrue("Expected non-blank string for $lang", value.isNotBlank())
+            }
         }
     }
 }

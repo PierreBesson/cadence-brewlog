@@ -151,7 +151,8 @@ object MeticulousShotMapper {
     fun mapProfileToEntity(
         profile: MeticulousProfile,
         defaultDoseGrams: Double = 18.0,
-        sortOrder: Int = 200
+        sortOrder: Int = 200,
+        rawProfileJson: String? = null
     ): ShotProfileEntity {
         val safeDose = defaultDoseGrams.coerceAtLeast(10.0)
         val ratio = if (profile.finalWeight > 0.0) {
@@ -175,7 +176,11 @@ object MeticulousShotMapper {
         } else {
             "METICULOUS_${profile.name.uppercase(Locale.US).replace(Regex("[^A-Z0-9]+"), "_")}"
         }
-        val rawJson = runCatching { json.encodeToString(profile) }.getOrNull()
+        val storedJson = rawProfileJson?.takeIf { it.isNotBlank() }
+            ?.let { MeticulousProfilePatcher.stripLargeBase64Image(it) }
+            ?: runCatching {
+                MeticulousProfilePatcher.stripLargeBase64Image(json.encodeToString(profile))
+            }.getOrNull()
 
         return ShotProfileEntity(
             profileKey = profileKey,
@@ -189,8 +194,71 @@ object MeticulousShotMapper {
             isBuiltIn = false,
             sortOrder = sortOrder,
             meticulousProfileId = profile.id.takeIf { it.isNotBlank() },
-            meticulousProfileJson = rawJson
+            meticulousProfileJson = storedJson
         )
+    }
+
+    /**
+     * Parses a standalone Meticulous profile JSON (e.g., from metprofiles.link or a local `.json` file),
+     * rejecting shot log files (which carry `data` samples rather than `stages` definitions).
+     */
+    fun parseProfileJson(
+        rawJson: String,
+        defaultDoseGrams: Double = 18.0,
+        sortOrder: Int = 200
+    ): Result<Pair<MeticulousProfile, ShotProfileEntity>> = runCatching {
+        val trimmed = rawJson.trim()
+        require(trimmed.startsWith("{")) { "Profile JSON must be a JSON object." }
+        val root = json.parseToJsonElement(trimmed) as? JsonObject
+            ?: throw IllegalArgumentException("Profile JSON is not a JSON object.")
+
+        if (root.containsKey("data") && !root.containsKey("stages")) {
+            throw IllegalArgumentException("Selected file looks like a shot log, not a Meticulous profile.")
+        }
+        val stagesEl = root["stages"] as? JsonArray
+            ?: throw IllegalArgumentException("Missing 'stages' array in Meticulous profile JSON.")
+        require(stagesEl.isNotEmpty()) { "Meticulous profile contains no stages." }
+
+        val rawName = (root["name"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        require(rawName.isNotEmpty()) { "Meticulous profile is missing a 'name'." }
+
+        var decoded = json.decodeFromJsonElement(MeticulousProfile.serializer(), root)
+        var effectiveRaw = trimmed
+        if (decoded.id.isBlank()) {
+            val generatedId = java.util.UUID.randomUUID().toString()
+            decoded = decoded.copy(id = generatedId)
+            effectiveRaw = JsonObject(root.toMutableMap().apply {
+                put("id", JsonPrimitive(generatedId))
+            }).toString()
+        }
+
+        decoded to mapProfileToEntity(
+            profile = decoded,
+            defaultDoseGrams = defaultDoseGrams,
+            sortOrder = sortOrder,
+            rawProfileJson = effectiveRaw
+        )
+    }
+
+    fun extractProfileSummary(profileJson: String?): ProfileQuickSummary? {
+        if (profileJson.isNullOrBlank()) return null
+        return runCatching {
+            val root = json.parseToJsonElement(profileJson) as? JsonObject ?: return null
+            val temp = (root["temperature"] as? JsonPrimitive)?.doubleOrNull
+            val weight = (root["final_weight"] as? JsonPrimitive)?.doubleOrNull
+            val stageCount = (root["stages"] as? JsonArray)?.size ?: 0
+            val varCount = (root["variables"] as? JsonArray)?.size ?: 0
+            val author = (root["author"] as? JsonPrimitive)?.content.orEmpty()
+            val accent = (root["display"] as? JsonObject)?.get("accentColor")?.jsonPrimitive?.content
+            ProfileQuickSummary(
+                temperatureC = temp,
+                finalWeightG = weight,
+                stageCount = stageCount,
+                variableCount = varCount,
+                author = author,
+                accentColor = accent
+            )
+        }.getOrNull()
     }
 
     fun decodeSamples(samplesJson: String): List<ShotTelemetryPoint> {

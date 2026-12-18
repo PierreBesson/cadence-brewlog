@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExposureZero
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +92,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import android.view.WindowManager
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -104,6 +107,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -206,14 +210,19 @@ data class BrewMeticulousUi(
 
 data class BrewTrackerCallbacks(
     val onUpdateAlertSettings: (AlertSettings) -> Unit,
-    val onApplyNextDialInTip: (NextDialInTip) -> Unit,
+    val onApplyNextDialInTip: (NextDialInTip) -> Unit = {},
     val onDismissNextDialInTip: () -> Unit,
     val onSaveNextDialInTip: (NextDialInTip?) -> Unit,
     val onNavigateToPourSchedule: () -> Unit,
     val onSelectBean: (CoffeeBeanEntity) -> Unit,
     val onNavigateToBeans: () -> Unit,
     val onSelectShotProfile: (ShotProfileEntity) -> Unit,
-    val onSaveShotProfile: (ShotProfileEntity, Boolean) -> Unit,
+    val onSaveShotProfile: (
+        ShotProfileEntity,
+        Boolean,
+        Boolean,
+        com.brewledger.app.meticulous.MeticulousProfilePatcher.MeticulousProfileEdits?
+    ) -> Unit,
     val onDeleteShotProfile: (ShotProfileEntity) -> Unit,
     val onReorderShotProfiles: (List<Long>) -> Unit = {},
     val onSelectPressureProfile: (PressureProfile) -> Unit,
@@ -576,9 +585,9 @@ fun BrewTrackerScreen(
                             }
                             Button(
                                 onClick = {
-                                    if (selectedDiagnosis == TasteDiagnosis.BALANCED && !hasAiAdjustment) {
+                                    if ((selectedDiagnosis == TasteDiagnosis.BALANCED && !hasAiAdjustment) || !saveNextBrewReminder) {
                                         onSaveNextDialInTip(null)
-                                    } else if (saveNextBrewReminder && computedNextTip != null) {
+                                    } else if (computedNextTip != null) {
                                         onSaveNextDialInTip(computedNextTip)
                                     }
                                     onLogShot()
@@ -635,6 +644,24 @@ private fun BrewExtractionStepContent(
             meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
         )
     val isFilterActiveMeticulousBrew = isFilter && state.isTimerRunning && isMeticulousConnected
+
+    val tipKey = nextDialInTip?.let { "${it.beanId}|${it.brewMode}|${it.diagnosisKey}|${it.summaryText}" }
+    var autoShownTipKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showReminderPopup by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tipKey, isFilterActiveMeticulousBrew, state.isTimerRunning, meticulousLiveState.status) {
+        if (tipKey != null &&
+            tipKey != autoShownTipKey &&
+            !isFilterActiveMeticulousBrew &&
+            !state.isTimerRunning &&
+            meticulousLiveState.status != MeticulousConnectionStatus.EXTRACTING
+        ) {
+            autoShownTipKey = tipKey
+            showReminderPopup = true
+        } else if (tipKey == null) {
+            showReminderPopup = false
+        }
+    }
 
     if (!isFilterActiveMeticulousBrew) {
         // Active Coffee Bean Selector Card
@@ -718,6 +745,19 @@ private fun BrewExtractionStepContent(
                             text = com.brewledger.app.ui.i18n.BeanLocalizer.localizeLoadedFromLabel(label, strings.language),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                if (nextDialInTip != null && !showReminderPopup) {
+                    IconButton(
+                        onClick = { showReminderPopup = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lightbulb,
+                            contentDescription = strings.brewReminderTitle,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -908,81 +948,6 @@ private fun BrewExtractionStepContent(
         }
     }
 
-        // Next-Brew Dial-In Recommendation Banner (Closed-Loop from previous evaluation)
-        AnimatedVisibility(visible = nextDialInTip != null && !isFilterActiveMeticulousBrew) {
-            nextDialInTip?.let { tip ->
-                val diag = TasteDiagnosis.fromKey(tip.diagnosisKey)
-                val diagTitle = DialInGuideData.diagnosisTitle(diag, strings.language)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "💡 ${strings.lastDiagnosisPrefix}: $diagTitle",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            if (tip.summaryText.isNotBlank()) {
-                                Text(
-                                    text = tip.summaryText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                            if (!isFilter &&
-                                meticulousConfig.isEnabled &&
-                                meticulousConfig.baseUrl.isNotBlank() &&
-                                com.brewledger.app.meticulous.MeticulousProfilePatcher.hasMachineAdjustableParams(tip)
-                            ) {
-                                Text(
-                                    text = when (strings.language) {
-                                        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "⚡ Met à jour le profil sur Meticulous"
-                                        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "⚡ 将同步推送参数至 Meticulous"
-                                        com.brewledger.app.ui.i18n.AppLanguage.ENGLISH -> "⚡ Also loads adjusted profile on Meticulous"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                        FilledTonalButton(
-                            onClick = { onApplyNextDialInTip(tip) },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = strings.applyTipCta,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        IconButton(
-                            onClick = onDismissNextDialInTip,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = strings.dismissLabel,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         if (meticulousConfig.isEnabled) {
             MeticulousLiveStrip(
                 config = meticulousConfig,
@@ -997,8 +962,6 @@ private fun BrewExtractionStepContent(
                 elapsedTimerSeconds = state.timeSeconds,
                 targetTempC = state.temperatureCelsius,
                 shotPrepActive = meticulousShotPrepActive,
-                autoBrewArmed = meticulousAutoBrewArmed,
-                onSetAutoBrewArmed = onSetAutoBrewArmed,
                 isAtTargetWeight = isAtTargetWeight,
                 onSelectProfile = onSelectShotProfile,
                 onPullLast = if (isFilter) onPullLastPourOver else onPullLastMeticulousShot,
@@ -1006,10 +969,6 @@ private fun BrewExtractionStepContent(
                 onTareScale = onTareMeticulousScale,
                 onApplyWeightToDose = onApplyMeasuredWeightToDose,
                 onToggleAutoStart = if (isFilter) onToggleFilterAutoStart else ({}),
-                onPrepareShot = onPrepareMeticulousShot,
-                onPushToBrew = onPushToBrewMeticulous,
-                onStopShot = onStopMeticulousShot,
-                onCancelShotPrep = onCancelMeticulousShotPrep,
                 onWake = onWakeMeticulous
             )
         }
@@ -1068,14 +1027,16 @@ private fun BrewExtractionStepContent(
                 onReorder = onReorderShotProfiles
             )
 
+            val isSelectedProfileMeticulous = !selectedProfile?.meticulousProfileId.isNullOrBlank() ||
+                !selectedProfile?.meticulousProfileJson.isNullOrBlank()
             val startableProfile = selectedProfile?.takeIf {
                 isMeticulousConnected &&
                     meticulousLiveState.status != MeticulousConnectionStatus.EXTRACTING &&
                     !meticulousShotPrepActive &&
-                    !it.meticulousProfileId.isNullOrBlank()
+                    (!it.meticulousProfileId.isNullOrBlank() || !it.meticulousProfileJson.isNullOrBlank())
             }
             val machineControlled = meticulousConfig.isEnabled && (
-                !selectedProfile?.meticulousProfileId.isNullOrBlank() ||
+                isSelectedProfileMeticulous ||
                     meticulousShotPrepActive ||
                     meticulousLiveState.status == MeticulousConnectionStatus.EXTRACTING
                 )
@@ -1086,6 +1047,14 @@ private fun BrewExtractionStepContent(
                 isMeticulousEnabled = meticulousConfig.isEnabled,
                 meticulousLiveState = meticulousLiveState,
                 meticulousShotPrepActive = meticulousShotPrepActive,
+                isMeticulousProfileSelected = isSelectedProfileMeticulous,
+                selectedProfileName = selectedProfile?.name,
+                meticulousAutoBrewArmed = meticulousAutoBrewArmed,
+                onSetAutoBrewArmed = onSetAutoBrewArmed,
+                onPrepareMeticulousShot = { selectedProfile?.let { onPrepareMeticulousShot(it) } },
+                onPushToBrewMeticulous = onPushToBrewMeticulous,
+                onStopMeticulousShot = onStopMeticulousShot,
+                onCancelMeticulousShotPrep = onCancelMeticulousShotPrep,
                 alertSettings = alertSettings,
                 onUpdateAlertSettings = onUpdateAlertSettings,
                 onPrimaryAction = {
@@ -1108,12 +1077,29 @@ private fun BrewExtractionStepContent(
             )
         }
 
+        if (showReminderPopup && nextDialInTip != null) {
+            val beanName = selectedBean?.let {
+                com.brewledger.app.ui.i18n.BeanLocalizer.localize(it, strings.language).name
+            } ?: state.customCoffeeName
+            BrewReminderPopupDialog(
+                tip = nextDialInTip,
+                beanName = beanName,
+                onGotIt = {
+                    showReminderPopup = false
+                    onDismissNextDialInTip()
+                },
+                onLater = { showReminderPopup = false }
+            )
+        }
+
         editingProfile?.let { profileToEdit ->
             ShotProfileEditorSheet(
                 initialProfile = profileToEdit,
+                currentDoseGrams = state.doseGrams,
+                meticulousConfigured = meticulousConfig.isEnabled && meticulousConfig.baseUrl.isNotBlank(),
                 onDismiss = { editingProfile = null },
-                onSave = { updated ->
-                    onSaveShotProfile(updated, true)
+                onSave = { updated, syncToMachine, edits ->
+                    onSaveShotProfile(updated, true, syncToMachine, edits)
                     editingProfile = null
                 },
                 onDelete = if (profileToEdit.id != 0L && shotProfiles.size > 1) {
@@ -1127,7 +1113,8 @@ private fun BrewExtractionStepContent(
             )
         }
 
-        val isMeticulousProfileSelected = !selectedProfile?.meticulousProfileId.isNullOrBlank()
+        val isMeticulousProfileSelected = !selectedProfile?.meticulousProfileId.isNullOrBlank() ||
+            !selectedProfile?.meticulousProfileJson.isNullOrBlank()
         val optionsSummary = remember(
             isFilter,
             state.filterDripper,
@@ -2692,6 +2679,14 @@ private fun ShotTimerHeroCard(
     isMeticulousEnabled: Boolean,
     meticulousLiveState: MeticulousLiveState,
     meticulousShotPrepActive: Boolean,
+    isMeticulousProfileSelected: Boolean = false,
+    selectedProfileName: String? = null,
+    meticulousAutoBrewArmed: Boolean = false,
+    onSetAutoBrewArmed: (Boolean) -> Unit = {},
+    onPrepareMeticulousShot: () -> Unit = {},
+    onPushToBrewMeticulous: () -> Unit = {},
+    onStopMeticulousShot: () -> Unit = {},
+    onCancelMeticulousShotPrep: () -> Unit = {},
     alertSettings: AlertSettings,
     onUpdateAlertSettings: (AlertSettings) -> Unit,
     onPrimaryAction: () -> Unit,
@@ -2743,6 +2738,13 @@ private fun ShotTimerHeroCard(
                 meticulousLiveState.elapsedSeconds <= targetBloomSec &&
                 meticulousLiveState.weightGrams < 1.5)
         )
+
+    var showAutoBrewDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(meticulousAutoBrewArmed, isMeticulousExtracting, isMeticulousHeating, isMeticulousReady) {
+        if (isMeticulousExtracting || (!isMeticulousHeating && !isMeticulousReady && !meticulousAutoBrewArmed)) {
+            showAutoBrewDialog = false
+        }
+    }
 
     val displayTimeSeconds = if (isMeticulousExtracting) {
         meticulousLiveState.elapsedSeconds
@@ -2937,173 +2939,321 @@ private fun ShotTimerHeroCard(
                         }
                     }
 
-                    val isMeticulousLiveSession = isMeticulousEnabled &&
-                        (isMeticulousHeating || isMeticulousReady || isMeticulousExtracting)
-                    if (isMeticulousLiveSession) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isMeticulousExtracting) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                    border = BorderStroke(1.dp, ringProgressColor.copy(alpha = 0.4f))
+                    val isMachineProfileMatched = meticulousShotPrepActive ||
+                        selectedProfileName.isNullOrBlank() ||
+                        meticulousLiveState.activeProfileName.isBlank() ||
+                        meticulousLiveState.activeProfileName.trim()
+                            .equals(selectedProfileName.trim(), ignoreCase = true)
+                    val canStartMeticulous = isMeticulousEnabled &&
+                        isMeticulousConnected &&
+                        isMeticulousProfileSelected
+                    val startBrewLabel = when (strings.language) {
+                        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Lancer"
+                        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "开始萃取"
+                        else -> "Start Brew"
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when {
+                            isMeticulousExtracting -> {
+                                Button(
+                                    onClick = onStopMeticulousShot,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 10.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    )
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "%.1f bar · %.1fg",
-                                            meticulousLiveState.pressureBar,
-                                            meticulousLiveState.weightGrams
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        text = strings.meticulousStopAction,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
                                 }
-                            } else if (isMeticulousHeating && effectiveTargetTempC > 0.0) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = ExtractionUnderColor.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.4f))
-                                ) {
-                                    Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "%.0f°C → %.0f°C",
-                                            meticulousLiveState.temperatureC,
-                                            effectiveTargetTempC
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ExtractionUnderColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            } else if (shotFinishedAtMillis != null) {
-                                val mins = elapsedSinceBrewSec / 60L
-                                val secs = elapsedSinceBrewSec % 60L
-                                Text(
-                                    text = String.format(Locale.US, "%s %d:%02d", strings.sinceBrewPrefix, mins, secs),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            } else {
-                                Spacer(Modifier.width(1.dp))
                             }
 
-                            FilledTonalButton(
+                            isMeticulousReady && isMachineProfileMatched -> {
+                                Button(
+                                    onClick = onPushToBrewMeticulous,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 10.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DialedInGreen,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = MeticulousLogoIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = startBrewLabel,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            isMeticulousHeating -> {
+                                Button(
+                                    onClick = {
+                                        if (meticulousAutoBrewArmed) {
+                                            onSetAutoBrewArmed(false)
+                                        } else {
+                                            onSetAutoBrewArmed(true)
+                                            showAutoBrewDialog = true
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 10.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = if (meticulousAutoBrewArmed) {
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = DialedInGreen,
+                                            contentColor = Color.White
+                                        )
+                                    } else {
+                                        ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (meticulousAutoBrewArmed) {
+                                            Icons.Filled.CheckCircle
+                                        } else {
+                                            MeticulousLogoIcon
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (meticulousAutoBrewArmed) {
+                                            strings.meticulousAutoBrewArmed
+                                        } else {
+                                            strings.meticulousAutoBrew
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            !state.isTimerRunning && canStartMeticulous -> {
+                                Button(
+                                    onClick = onPrepareMeticulousShot,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 10.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = MeticulousLogoIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = startBrewLabel,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                Button(
+                                    onClick = onPrimaryAction,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(vertical = 10.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = when (state.timerPhase) {
+                                            TimerPhase.PRE_INFUSION -> MaterialTheme.colorScheme.secondary
+                                            TimerPhase.EXTRACTING -> MaterialTheme.colorScheme.tertiary
+                                            else -> MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = when (state.timerPhase) {
+                                            TimerPhase.PRE_INFUSION -> Icons.Filled.WaterDrop
+                                            TimerPhase.EXTRACTING -> Icons.Filled.Stop
+                                            else -> Icons.Filled.PlayArrow
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = when (state.timerPhase) {
+                                            TimerPhase.PRE_INFUSION -> "1st Drop"
+                                            TimerPhase.EXTRACTING -> strings.finishShot
+                                            else -> startBrewLabel
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        if ((isMeticulousHeating || isMeticulousReady) && meticulousShotPrepActive) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    onSetAutoBrewArmed(false)
+                                    onCancelMeticulousShotPrep()
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = strings.dismissLabel,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else if (state.timerPhase == TimerPhase.PRE_INFUSION) {
+                            FilledTonalIconButton(
+                                onClick = onStopTimer,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Stop,
+                                    contentDescription = strings.finishShot,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            FilledTonalIconButton(
                                 onClick = {
                                     shotFinishedAtMillis = null
                                     elapsedSinceBrewSec = 0L
                                     onResetTimer()
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.height(36.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = strings.resetLabel,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.resetLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = onPrimaryAction,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(vertical = 10.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = when (state.timerPhase) {
-                                        TimerPhase.PRE_INFUSION -> MaterialTheme.colorScheme.secondary
-                                        TimerPhase.EXTRACTING -> MaterialTheme.colorScheme.tertiary
-                                        else -> MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = when (state.timerPhase) {
-                                        TimerPhase.PRE_INFUSION -> Icons.Filled.WaterDrop
-                                        TimerPhase.EXTRACTING -> Icons.Filled.Stop
-                                        else -> Icons.Filled.PlayArrow
-                                    },
-                                    contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                val startBrewLabel = when (strings.language) {
-                                    com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Lancer"
-                                    com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "开始萃取"
-                                    else -> "Start Brew"
-                                }
-                                Text(
-                                    text = when (state.timerPhase) {
-                                        TimerPhase.PRE_INFUSION -> "1st Drop"
-                                        TimerPhase.EXTRACTING -> strings.finishShot
-                                        else -> startBrewLabel
-                                    },
-                                    maxLines = 1
-                                )
-                            }
-
-                            if (state.timerPhase == TimerPhase.PRE_INFUSION) {
-                                FilledTonalIconButton(
-                                    onClick = onStopTimer,
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Stop,
-                                        contentDescription = strings.finishShot,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            } else {
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        shotFinishedAtMillis = null
-                                        elapsedSinceBrewSec = 0L
-                                        onResetTimer()
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = strings.resetLabel,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
                             }
                         }
+                    }
 
-                        if (shotFinishedAtMillis != null && !state.isTimerRunning) {
-                            val mins = elapsedSinceBrewSec / 60L
-                            val secs = elapsedSinceBrewSec % 60L
+                    if (isMeticulousExtracting) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, ringProgressColor.copy(alpha = 0.4f))
+                        ) {
                             Text(
-                                text = String.format(Locale.US, "%s %d:%02d", strings.sinceBrewPrefix, mins, secs),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = String.format(
+                                    Locale.US,
+                                    "%.1f bar · %.1fg",
+                                    meticulousLiveState.pressureBar,
+                                    meticulousLiveState.weightGrams
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
+                        }
+                    } else if (isMeticulousHeating && effectiveTargetTempC > 0.0) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ExtractionUnderColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, ExtractionUnderColor.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.0f°C → %.0f°C",
+                                    meticulousLiveState.temperatureC,
+                                    effectiveTargetTempC
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = ExtractionUnderColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (shotFinishedAtMillis != null && !state.isTimerRunning) {
+                        val mins = elapsedSinceBrewSec / 60L
+                        val secs = elapsedSinceBrewSec % 60L
+                        Text(
+                            text = String.format(Locale.US, "%s %d:%02d", strings.sinceBrewPrefix, mins, secs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showAutoBrewDialog) {
+                        LaunchedEffect(Unit) {
+                            kotlinx.coroutines.delay(3000)
+                            showAutoBrewDialog = false
+                        }
+                        androidx.compose.ui.window.Dialog(
+                            onDismissRequest = { showAutoBrewDialog = false }
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.5.dp, DialedInGreen),
+                                tonalElevation = 6.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { showAutoBrewDialog = false }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = DialedInGreen,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = strings.meticulousAutoBrewPopupTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DialedInGreen
+                                        )
+                                    }
+                                    Text(
+                                        text = strings.meticulousAutoBrewPopupBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -3595,7 +3745,8 @@ private fun DraggableShotProfileRow(
                         )
                     }
             ) {
-                val isMeticulousProfile = !profile.meticulousProfileId.isNullOrBlank()
+                val isMeticulousProfile = !profile.meticulousProfileId.isNullOrBlank() ||
+                    !profile.meticulousProfileJson.isNullOrBlank()
                 FilterChip(
                     selected = isSelected,
                     onClick = {
@@ -3668,217 +3819,6 @@ private fun DraggableShotProfileRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ShotProfileEditorSheet(
-    initialProfile: ShotProfileEntity,
-    onDismiss: () -> Unit,
-    onSave: (ShotProfileEntity) -> Unit,
-    onDelete: (() -> Unit)?
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isNew = initialProfile.id == 0L
-
-    var name by remember(initialProfile.id) { mutableStateOf(initialProfile.name) }
-    var description by remember(initialProfile.id) { mutableStateOf(initialProfile.description) }
-    var ratioText by remember(initialProfile.id) {
-        mutableStateOf(String.format(Locale.US, "%.1f", initialProfile.defaultRatio))
-    }
-    var bloomText by remember(initialProfile.id) {
-        mutableStateOf(String.format(Locale.US, "%.0f", initialProfile.defaultPreInfusionSec))
-    }
-    var minSecText by remember(initialProfile.id) {
-        mutableStateOf(String.format(Locale.US, "%.0f", initialProfile.targetMinSec))
-    }
-    var maxSecText by remember(initialProfile.id) {
-        mutableStateOf(String.format(Locale.US, "%.0f", initialProfile.targetMaxSec))
-    }
-    var pressure by remember(initialProfile.id) {
-        mutableStateOf(PressureProfile.fromNameOrDefault(initialProfile.defaultPressure))
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isNew) "New Espresso Profile" else "Edit Profile",
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                if (onDelete != null) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete profile",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Profile Name *") },
-                placeholder = { Text("e.g., Slayer 1:2.5, Allongé, Soup Shot") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Short Note") },
-                placeholder = { Text("e.g., 15s low-flow bloom then 6 bar decline") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = ratioText,
-                    onValueChange = { ratioText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
-                    label = { Text("Default Ratio (1:X)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = bloomText,
-                    onValueChange = { bloomText = it.filter(Char::isDigit) },
-                    label = { Text("Bloom (s)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = minSecText,
-                    onValueChange = { minSecText = it.filter(Char::isDigit) },
-                    label = { Text("Target Min (s)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = maxSecText,
-                    onValueChange = { maxSecText = it.filter(Char::isDigit) },
-                    label = { Text("Target Max (s)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Text(
-                text = "DEFAULT PRESSURE / FLOW",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PressureProfile.entries.forEach { p ->
-                    FilterChip(
-                        selected = pressure == p,
-                        onClick = { pressure = p },
-                        label = { Text(p.label) }
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("Cancel")
-                }
-                Button(
-                    onClick = {
-                        val trimmedName = name.trim()
-                        if (trimmedName.isNotEmpty()) {
-                            val ratio = ratioText.replace(',', '.').toDoubleOrNull()?.coerceIn(1.0, 6.0)
-                                ?: initialProfile.defaultRatio
-                            val bloom = bloomText.toDoubleOrNull()?.coerceIn(0.0, 90.0)
-                                ?: initialProfile.defaultPreInfusionSec
-                            val minSec = minSecText.toDoubleOrNull()?.coerceIn(5.0, 120.0)
-                                ?: initialProfile.targetMinSec
-                            val maxSec = (maxSecText.toDoubleOrNull()?.coerceIn(minSec + 2.0, 150.0))
-                                ?: (minSec + 10.0)
-                            onSave(
-                                initialProfile.copy(
-                                    name = trimmedName,
-                                    description = description.trim(),
-                                    defaultRatio = ratio,
-                                    defaultPreInfusionSec = bloom,
-                                    targetMinSec = minSec,
-                                    targetMaxSec = maxSec,
-                                    defaultPressure = pressure.name
-                                )
-                            )
-                        }
-                    },
-                    enabled = name.isNotBlank(),
-                    modifier = Modifier.weight(1.2f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(if (isNew) "Add Profile" else "Save Changes")
-                }
-            }
-
-            if (onDelete != null) {
-                OutlinedButton(
-                    onClick = onDelete,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Delete Profile")
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-        }
-    }
-}
-
 @Composable
 private fun MeticulousLiveStrip(
     config: MeticulousConfigState,
@@ -3893,8 +3833,6 @@ private fun MeticulousLiveStrip(
     elapsedTimerSeconds: Double = 0.0,
     targetTempC: Double,
     shotPrepActive: Boolean,
-    autoBrewArmed: Boolean = false,
-    onSetAutoBrewArmed: (Boolean) -> Unit = {},
     isAtTargetWeight: Boolean = false,
     onSelectProfile: (ShotProfileEntity) -> Unit = {},
     onPullLast: () -> Unit,
@@ -3902,10 +3840,6 @@ private fun MeticulousLiveStrip(
     onTareScale: () -> Unit,
     onApplyWeightToDose: () -> Unit,
     onToggleAutoStart: () -> Unit,
-    onPrepareShot: (ShotProfileEntity) -> Unit,
-    onPushToBrew: () -> Unit,
-    onStopShot: () -> Unit,
-    onCancelShotPrep: () -> Unit,
     onWake: () -> Unit = {}
 ) {
     val strings = LocalStrings.current
@@ -3940,18 +3874,6 @@ private fun MeticulousLiveStrip(
     val showLiveShotLine = !isFilterMode && isConnected && (
         shotPrepActive || isMachineHeating || isMachineClickToStart || isExtracting
         )
-
-    var showAutoBrewDialog by remember { mutableStateOf(false) }
-    // AutoBrew trigger lives in the ViewModel (works with the screen off); UI only reflects it.
-    LaunchedEffect(autoBrewArmed, isExtracting, showLiveShotLine) {
-        if (isExtracting || (!showLiveShotLine && !autoBrewArmed)) {
-            showAutoBrewDialog = false
-        }
-    }
-
-    val startableMeticulousProfile = selectedProfile?.takeIf {
-        !isFilterMode && isConnected && !isExtracting && !it.meticulousProfileId.isNullOrBlank()
-    }
 
     val targetStatusColor = when {
         isAtTargetWeight && isConnected -> DialedInGreen
@@ -4273,149 +4195,6 @@ private fun MeticulousLiveStrip(
                                 )
                             }
                         }
-
-                        if (isExtracting) {
-                            FilledTonalButton(
-                                onClick = onStopShot,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Text(
-                                    text = strings.meticulousStopAction,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            if (isReadyToBrew) {
-                                Button(
-                                    onClick = onPushToBrew,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = DialedInGreen,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    Text(
-                                        text = strings.meticulousBrewAction,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            } else {
-                                // Offer AutoBrew while machine is heating / not yet ready
-                                FilledTonalButton(
-                                    onClick = {
-                                        if (autoBrewArmed) {
-                                            onSetAutoBrewArmed(false)
-                                        } else {
-                                            onSetAutoBrewArmed(true)
-                                            showAutoBrewDialog = true
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    colors = if (autoBrewArmed) {
-                                        ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = DialedInGreen,
-                                            contentColor = Color.White
-                                        )
-                                    } else {
-                                        ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    if (autoBrewArmed) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        text = if (autoBrewArmed) strings.meticulousAutoBrewArmed else strings.meticulousAutoBrew,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            if (shotPrepActive) {
-                                IconButton(
-                                    onClick = {
-                                        onSetAutoBrewArmed(false)
-                                        onCancelShotPrep()
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Dismiss shot prep",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showAutoBrewDialog) {
-                LaunchedEffect(Unit) {
-                    kotlinx.coroutines.delay(3000)
-                    showAutoBrewDialog = false
-                }
-                androidx.compose.ui.window.Dialog(
-                    onDismissRequest = { showAutoBrewDialog = false }
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.5.dp, DialedInGreen),
-                        tonalElevation = 6.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { showAutoBrewDialog = false }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = DialedInGreen,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = strings.meticulousAutoBrewPopupTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DialedInGreen
-                                )
-                            }
-                            Text(
-                                text = strings.meticulousAutoBrewPopupBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
                     }
                 }
             }
@@ -4462,23 +4241,6 @@ private fun MeticulousLiveStrip(
                                     fontWeight = FontWeight.Bold,
                                     color = ExtractionUnderColor,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        } else if (startableMeticulousProfile != null) {
-                            FilledTonalButton(
-                                onClick = { onPrepareShot(startableMeticulousProfile) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Text(
-                                    text = strings.meticulousStartAction,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -4747,3 +4509,110 @@ internal fun AiShotAnalysisCard(
         }
     }
 }
+
+@Composable
+private fun BrewReminderPopupDialog(
+    tip: NextDialInTip,
+    beanName: String,
+    onGotIt: () -> Unit,
+    onLater: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val diagTitle = DialInGuideData.resolveTipDiagnosisTitle(tip.diagnosisKey, strings.language)
+    val bullets = remember(tip.summaryText, tip.diagnosisKey, tip.brewMode, strings.language) {
+        val parts = tip.summaryText
+            .split(" · ")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (parts.isNotEmpty()) {
+            parts
+        } else {
+            val diag = TasteDiagnosis.fromKey(tip.diagnosisKey)
+            val mode = BrewMode.entries.firstOrNull { it.name.equals(tip.brewMode, ignoreCase = true) }
+            DialInGuideData.prescription(diag, mode, strings.language).steps
+        }
+    }
+    val gotItLabel = when (strings.language) {
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Compris"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "知道了"
+        com.brewledger.app.ui.i18n.AppLanguage.ENGLISH -> "Got it"
+    }
+    val laterLabel = when (strings.language) {
+        com.brewledger.app.ui.i18n.AppLanguage.FRENCH -> "Plus tard"
+        com.brewledger.app.ui.i18n.AppLanguage.CHINESE -> "稍后"
+        com.brewledger.app.ui.i18n.AppLanguage.ENGLISH -> "Later"
+    }
+
+    AlertDialog(
+        onDismissRequest = onLater,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Lightbulb,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary
+            )
+        },
+        title = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = strings.brewReminderTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                if (beanName.isNotBlank()) {
+                    Text(
+                        text = beanName,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${strings.lastDiagnosisPrefix}: $diagTitle",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                bullets.forEach { line ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onGotIt) {
+                Text(gotItLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onLater) {
+                Text(laterLabel)
+            }
+        }
+    )
+}
+

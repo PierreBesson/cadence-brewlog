@@ -38,6 +38,7 @@ import com.brewledger.app.meticulous.MeticulousNsdDiscovery
 import com.brewledger.app.meticulous.MeticulousPourOverEntry
 import com.brewledger.app.meticulous.MeticulousProfilePatcher
 import com.brewledger.app.meticulous.MeticulousShotMapper
+import com.brewledger.app.meticulous.MetProfilesClient
 import com.brewledger.app.meticulous.ParsedMeticulousShot
 import com.brewledger.app.meticulous.ParsedPourOverSession
 import com.brewledger.app.backup.AppBackupSnapshot
@@ -165,7 +166,8 @@ class BrewLedgerViewModel(
     private val meticulousDiscovery: MeticulousNsdDiscovery? = null,
     private val meticulousMonitor: MeticulousLiveMonitor? = null,
     private val brewModeStore: BrewModeStore? = null,
-    private val localBackupManager: LocalBackupManager? = null
+    private val localBackupManager: LocalBackupManager? = null,
+    private val metProfilesClient: MetProfilesClient = MetProfilesClient()
 ) : ViewModel() {
 
     private fun defaultActiveBrewStateFor(mode: BrewMode): ActiveBrewState =
@@ -690,7 +692,14 @@ class BrewLedgerViewModel(
 
     fun selectShotProfile(profile: ShotProfileEntity) {
         pendingPatchedMeticulousProfileJson = null
+        val parsedMet = profile.meticulousProfileJson
+            ?.takeIf { it.isNotBlank() }
+            ?.let { MeticulousProfilePatcher.extractEditableProfile(it).getOrNull() }
         _activeBrew.update { state ->
+            val nextYield = parsedMet?.finalWeightG?.takeIf { it in 5.0..500.0 }
+                ?: BrewMath.yieldForRatio(state.doseGrams, profile.defaultRatio)
+            val nextTemp = parsedMet?.temperatureC?.takeIf { it in 70.0..100.0 }
+                ?: state.temperatureCelsius
             state.copy(
                 shotStyle = ShotStyle.fromNameOrDefault(profile.profileKey),
                 selectedProfileKey = profile.profileKey,
@@ -700,23 +709,58 @@ class BrewLedgerViewModel(
                 targetMaxSec = profile.targetMaxSec,
                 ringScaleMaxSec = profile.ringScaleMaxSec,
                 pressureProfile = PressureProfile.fromNameOrDefault(profile.defaultPressure),
-                yieldGrams = BrewMath.yieldForRatio(state.doseGrams, profile.defaultRatio),
+                yieldGrams = nextYield,
+                temperatureCelsius = nextTemp,
                 preInfusionSeconds = profile.defaultPreInfusionSec
             )
         }
     }
 
-    fun saveShotProfile(profile: ShotProfileEntity, selectAfterSave: Boolean = true) {
+    fun saveShotProfile(
+        profile: ShotProfileEntity,
+        selectAfterSave: Boolean = true,
+        syncToMeticulous: Boolean = false,
+        meticulousEdits: MeticulousProfilePatcher.MeticulousProfileEdits? = null
+    ) {
         viewModelScope.launch {
             val id = repository.saveShotProfile(profile)
             val saved = profile.copy(id = id)
             if (selectAfterSave || _activeBrew.value.selectedProfileKey == saved.profileKey) {
                 selectShotProfile(saved)
             }
-            _snackbarMessage.value = if (profile.id == 0L) {
-                "Added profile \"${saved.name}\""
+            val baseUrl = meticulousConfig.value.baseUrl
+            if (syncToMeticulous && !saved.meticulousProfileJson.isNullOrBlank()) {
+                if (baseUrl.isBlank()) {
+                    _snackbarMessage.value = "Saved \"${saved.name}\" locally (Meticulous not configured)"
+                    return@launch
+                }
+                _isLoadingMeticulous.value = true
+                val remoteRaw = saved.meticulousProfileId
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { metId -> meticulousApiClient.getProfileRaw(baseUrl, metId).getOrNull() }
+                val payloadToSave = when {
+                    remoteRaw != null && meticulousEdits != null ->
+                        MeticulousProfilePatcher.applyEdits(remoteRaw, meticulousEdits)
+                            .getOrNull()?.patchedJson ?: saved.meticulousProfileJson
+                    else -> saved.meticulousProfileJson
+                }
+                val saveRes = meticulousApiClient.saveProfile(baseUrl, payloadToSave)
+                if (saveRes.isSuccess && _activeBrew.value.selectedProfileKey == saved.profileKey) {
+                    pendingPatchedMeticulousProfileJson = null
+                    meticulousApiClient.loadProfileFromJson(baseUrl, payloadToSave)
+                }
+                _isLoadingMeticulous.value = false
+                _snackbarMessage.value = if (saveRes.isSuccess) {
+                    "Saved \"${saved.name}\" & updated Meticulous"
+                } else {
+                    "Saved \"${saved.name}\" locally (Meticulous sync failed)"
+                }
             } else {
-                "Updated profile \"${saved.name}\""
+                _snackbarMessage.value = if (profile.id == 0L) {
+                    "Added profile \"${saved.name}\""
+                } else {
+                    "Updated profile \"${saved.name}\""
+                }
             }
         }
     }
@@ -1928,23 +1972,103 @@ class BrewLedgerViewModel(
         }
         viewModelScope.launch {
             _isLoadingMeticulous.value = true
-            val result = meticulousApiClient.fetchAllProfiles(baseUrl)
+            val result = meticulousApiClient.fetchAllProfilesWithRaw(baseUrl)
             _isLoadingMeticulous.value = false
-            result.onSuccess { profiles ->
+            result.onSuccess { pairs ->
                 val dose = _activeBrew.value.doseGrams
                 var count = 0
-                profiles.filter { it.name.isNotBlank() }.forEachIndexed { idx, profile ->
-                    val entity = MeticulousShotMapper.mapProfileToEntity(
-                        profile = profile,
-                        defaultDoseGrams = dose,
-                        sortOrder = 200 + idx
-                    )
-                    repository.upsertMeticulousProfile(entity)
-                    count++
-                }
+                pairs.filter { (profile, _) -> profile.name.isNotBlank() }
+                    .forEachIndexed { idx, (profile, rawJson) ->
+                        val entity = MeticulousShotMapper.mapProfileToEntity(
+                            profile = profile,
+                            defaultDoseGrams = dose,
+                            sortOrder = 200 + idx,
+                            rawProfileJson = rawJson
+                        )
+                        repository.upsertMeticulousProfile(entity)
+                        count++
+                    }
                 _snackbarMessage.value = "Synced $count Meticulous profile${if (count == 1) "" else "s"}"
             }.onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Failed to sync profiles from Meticulous"
+            }
+        }
+    }
+
+    suspend fun importMetProfilesProfile(
+        urlOrUuid: String,
+        pushToMachine: Boolean = true
+    ): Result<ShotProfileEntity> {
+        _isLoadingMeticulous.value = true
+        return try {
+            val rawJson = metProfilesClient.downloadProfileJson(urlOrUuid).getOrElse { err ->
+                _snackbarMessage.value = err.message ?: "Failed to download profile from metprofiles.link"
+                return Result.failure(err)
+            }
+            importProfileJsonInternal(rawJson, pushToMachine)
+        } finally {
+            _isLoadingMeticulous.value = false
+        }
+    }
+
+    fun importLocalMeticulousProfileFile(rawJson: String, pushToMachine: Boolean = true) {
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            try {
+                importProfileJsonInternal(rawJson, pushToMachine)
+            } finally {
+                _isLoadingMeticulous.value = false
+            }
+        }
+    }
+
+    private suspend fun importProfileJsonInternal(
+        rawFullJson: String,
+        pushToMachine: Boolean
+    ): Result<ShotProfileEntity> {
+        val (_, mappedEntity) = MeticulousShotMapper.parseProfileJson(
+            rawJson = rawFullJson,
+            defaultDoseGrams = _activeBrew.value.doseGrams,
+            sortOrder = 200 + shotProfiles.value.size
+        ).getOrElse { err ->
+            _snackbarMessage.value = err.message ?: "Invalid Meticulous profile JSON"
+            return Result.failure(err)
+        }
+
+        val saved = repository.upsertMeticulousProfile(mappedEntity)
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (pushToMachine && baseUrl.isNotBlank()) {
+            val pushRes = meticulousApiClient.saveProfile(baseUrl, rawFullJson)
+            _snackbarMessage.value = if (pushRes.isSuccess) {
+                "Imported \"${saved.name}\" to Cadence & Meticulous"
+            } else {
+                "Imported \"${saved.name}\" to Cadence (machine offline)"
+            }
+        } else {
+            _snackbarMessage.value = "Imported \"${saved.name}\" to Cadence"
+        }
+        return Result.success(saved)
+    }
+
+    fun pushProfileToMeticulous(profile: ShotProfileEntity) {
+        val baseUrl = meticulousConfig.value.baseUrl
+        if (baseUrl.isBlank()) {
+            _snackbarMessage.value = "Set your Meticulous machine address first"
+            return
+        }
+        val jsonPayload = profile.meticulousProfileJson?.takeIf { it.isNotBlank() }
+        if (jsonPayload == null) {
+            _snackbarMessage.value = "Profile has no Meticulous JSON payload"
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingMeticulous.value = true
+            val res = meticulousApiClient.saveProfile(baseUrl, jsonPayload)
+            _isLoadingMeticulous.value = false
+            _snackbarMessage.value = if (res.isSuccess) {
+                "Saved \"${profile.name}\" onto Meticulous"
+            } else {
+                res.exceptionOrNull()?.message ?: "Failed to send profile to Meticulous"
             }
         }
     }
@@ -2173,21 +2297,29 @@ class BrewLedgerViewModel(
     fun prepareMeticulousShot(profile: ShotProfileEntity) {
         val baseUrl = meticulousConfig.value.baseUrl
         val profileId = profile.meticulousProfileId?.takeIf { it.isNotBlank() }
+        val storedJson = profile.meticulousProfileJson?.takeIf { it.isNotBlank() }
         val patchedJson = pendingPatchedMeticulousProfileJson
         if (baseUrl.isBlank()) {
             _snackbarMessage.value = "Set your Meticulous machine address in Beans & Gear first"
             return
         }
-        if (profileId == null && patchedJson == null) {
+        if (profileId == null && storedJson == null && patchedJson == null) {
             _snackbarMessage.value = "Select a Meticulous-synced profile (M) to start a shot"
             return
         }
         viewModelScope.launch {
             _isLoadingMeticulous.value = true
-            val loadRes = if (patchedJson != null) {
-                meticulousApiClient.loadProfileFromJson(baseUrl, patchedJson)
-            } else {
-                meticulousApiClient.loadProfileById(baseUrl, profileId!!)
+            val loadRes = when {
+                patchedJson != null -> meticulousApiClient.loadProfileFromJson(baseUrl, patchedJson)
+                profileId != null -> {
+                    val byIdRes = meticulousApiClient.loadProfileById(baseUrl, profileId)
+                    if (byIdRes.isFailure && storedJson != null) {
+                        meticulousApiClient.loadProfileFromJson(baseUrl, storedJson)
+                    } else {
+                        byIdRes
+                    }
+                }
+                else -> meticulousApiClient.loadProfileFromJson(baseUrl, storedJson!!)
             }
             if (loadRes.isFailure) {
                 _isLoadingMeticulous.value = false
@@ -2553,7 +2685,8 @@ class BrewLedgerViewModel(
         private val meticulousDiscovery: MeticulousNsdDiscovery? = null,
         private val meticulousMonitor: MeticulousLiveMonitor? = null,
         private val brewModeStore: BrewModeStore? = null,
-        private val localBackupManager: LocalBackupManager? = null
+        private val localBackupManager: LocalBackupManager? = null,
+        private val metProfilesClient: MetProfilesClient = MetProfilesClient()
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2567,7 +2700,8 @@ class BrewLedgerViewModel(
                 meticulousDiscovery = meticulousDiscovery,
                 meticulousMonitor = meticulousMonitor,
                 brewModeStore = brewModeStore,
-                localBackupManager = localBackupManager
+                localBackupManager = localBackupManager,
+                metProfilesClient = metProfilesClient
             ) as T
         }
     }

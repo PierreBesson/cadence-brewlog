@@ -11,5 +11,6 @@
         <domain includeSubdomains="true">google.com</domain>
         <domain includeSubdomains="true">github.com</domain>
         <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">metprofiles.link</domain>
     </domain-config>
 </network-security-config>
